@@ -176,6 +176,9 @@ footer{flex:none;height:31px;border-top:1px solid var(--line);padding:0 19px;gap
 .cm-editor .cm-line:first-child:has(.hn){padding-top:.06em}
 .cm-editor .cm-content::selection,.cm-editor .cm-content ::selection,.reader ::selection{background:color-mix(in srgb,var(--blue) 33%,transparent)}
 .cm-editor .cm-cursor{border-left:2px solid var(--gold)}
+.cm-editor .pending-close{opacity:.45}
+.cm-editor.moving-text .cm-scroller,.cm-editor.moving-text .cm-content{cursor:grabbing}
+.text-drop-caret{position:fixed;pointer-events:none;z-index:5;width:2px;background:var(--gold);border-radius:1px}
 .hn,.reader :is(h1,h2,h3,h4,h5,h6){font-weight:650;line-height:1.5;color:var(--fg)}
 .hn.h1,.reader h1{font-size:var(--h1)}
 .hn.h2,.reader h2{font-size:var(--h2)}

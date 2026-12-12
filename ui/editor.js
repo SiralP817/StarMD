@@ -5,7 +5,8 @@ import {HighlightStyle,syntaxHighlighting} from '@codemirror/language'
 import {tags as t} from '@lezer/highlight'
 import {markdown,markdownLanguage} from '@codemirror/lang-markdown'
 import MarkdownIt from 'markdown-it'
-import {matches,literal,structure,transform,step,esc} from './model.js'
+import {matches,literal,structure,transform,step,esc,emptyAnchor} from './model.js'
+import {chinesePairs,moveSelection} from './editing.js'
 
 const markHits=StateEffect.define()
 const finder=StateField.define({
@@ -24,6 +25,18 @@ const syntax=HighlightStyle.define([
   {tag:t.monospace,class:'md-code'},{tag:t.quote,class:'md-quote'}
 ])
 const md=new MarkdownIt({html:false,breaks:false,linkify:true,typographer:false})
+// Recognise only empty anchor tags. Never give note HTML an id in the application DOM.
+const anchorAt=new RegExp(emptyAnchor.source,'iy')
+md.inline.ruler.before('html_inline','md_anchor',(state,silent)=>{
+  if(state.src[state.pos]!=='<')return false
+  anchorAt.lastIndex=state.pos
+  const match=anchorAt.exec(state.src)
+  if(!match||anchorAt.lastIndex>state.posMax)return false
+  if(!silent)state.push('md_anchor','span',0).content=match[2]
+  state.pos=anchorAt.lastIndex
+  return true
+})
+md.renderer.rules.md_anchor=(tokens,i)=>'<span data-md-anchor="'+esc(tokens[i].content)+'"></span>'
 md.renderer.rules.image=(tokens,i,opts,env)=>{
   const token=tokens[i],src=token.attrGet('src')||''
   const alt=esc(token.content||'图片')
@@ -37,7 +50,7 @@ md.renderer.rules.text=(tokens,i,o,e,r)=>{
   const body=inline(tokens,i,o,e,r)
   return i===0?body.replace(/^\[([ xX])\] /,(_,c)=>'<span class="check">'+(c===' '?'☐':'☑')+'</span>'):body
 }
-function render(text,uid) {
+export function render(text,uid) {
   const env={uid},tokens=md.parse(text,env)
   let n=0
   for(const token of tokens)if(token.type==='heading_open')token.attrSet('data-idx',String(n++))
@@ -86,7 +99,7 @@ export class Page {
     document.querySelector('#panes').append(this.el)
     this.reader=this.el.lastChild;this.article=this.reader.firstChild
     const state=EditorState.create({doc:data.text,selection:{anchor:Math.min(data.text.length,Math.max(0,this.note.cursor))},extensions:[
-      history(),markdown({base:markdownLanguage}),syntaxHighlighting(syntax),
+      history(),markdown({base:markdownLanguage}),syntaxHighlighting(syntax),chinesePairs,moveSelection,
       keymap.of([...defaultKeymap,...historyKeymap,indentWithTab]),
       placeholder('开始写作…'),EditorView.lineWrapping,finder,
       EditorView.contentAttributes.of({spellcheck:'false','aria-label':'Markdown 正文'}),
@@ -154,6 +167,17 @@ export class Page {
     if(this.reading) this.article.querySelector('[data-idx="'+i+'"]')?.scrollIntoView({block:'start'})
     else this.view.dispatch({selection:{anchor:h.start},effects:EditorView.scrollIntoView(h.start,{y:'start',yMargin:30})})
     this.focus()
+  }
+  jumpFragment(fragment) {
+    const anchor=Array.from(this.article.querySelectorAll('[data-md-anchor]')).find(el=>el.dataset.mdAnchor===fragment)
+    if(anchor) {
+      anchor.scrollIntoView({block:'start'})
+      this.focus()
+      return
+    }
+    const title=fragment.replaceAll('-',' ').toLowerCase()
+    const i=this.structure.headings.findIndex(h=>h.title.toLowerCase()===title)
+    if(i>=0)this.jumpHeading(i)
   }
   format(id) {
     if(this.reading)return

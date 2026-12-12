@@ -1,6 +1,6 @@
 {
   "name":"starmd",
-  "version":"1.0.1",
+  "version":"1.0.2",
   "private":true,
   "type":"module",
   "scripts":{"build":"node build.mjs","test":"node --test tests/core.test.mjs"},

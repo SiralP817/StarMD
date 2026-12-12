@@ -43,6 +43,70 @@ namespace StarMD {
             await Task.Delay(340);
             using(var s=File.Create(name+".png"))await w.browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,s);
         }
+        static async Task Input(Window w,string method,object args) {
+            await w.browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input."+method,Json.Encode(args));
+        }
+        static async Task TypeText(Window w,string text) {
+            await Input(w,"insertText",new {text});
+        }
+        static async Task Mouse(Window w,string type,int pos) {
+            var xy=Json.Decode<double[]>(await Js(w,"(()=>{const r=probe.active.view.coordsAtPos("+pos+");return [r.left,(r.top+r.bottom)/2]})()"));
+            await Input(w,"dispatchMouseEvent",new {type,x=xy[0],y=xy[1],button="left",buttons=type=="mouseReleased"?0:1,clickCount=type=="mouseMoved"?0:1});
+        }
+        static async Task CheckEditing(Window w) {
+            await Js(w,"window.originalNote=probe.active.text;probe.active.focus();probe.active.view.dispatch({selection:{anchor:6}})");
+            await TypeText(w,"“");
+            await Check(w,"probe.active.text.startsWith('# 城市手记“”') && probe.active.sel.head===7 && getComputedStyle(document.querySelector('.pending-close')).opacity==='0.45'","auto close and dim Chinese quote");
+            await TypeText(w,"《");
+            await Input(w,"imeSetComposition",new {text="shu",selectionStart=3,selectionEnd=3});
+            await TypeText(w,"书");
+            await Check(w,"probe.active.text.startsWith('# 城市手记“《书》”') && document.querySelectorAll('.pending-close').length===2","IME composition inside nested book title and quotes");
+            await Shot(w,"pairs");
+            await TypeText(w,"》");
+            await TypeText(w,"”");
+            await Check(w,"probe.active.text.startsWith('# 城市手记“《书》”\\n') && probe.active.sel.head===11 && !document.querySelector('.pending-close')","skip both closers without duplicates");
+            await Input(w,"imeSetComposition",new {text="(",selectionStart=1,selectionEnd=1});
+            await TypeText(w,"（");
+            await Check(w,"probe.active.text.startsWith('# 城市手记“《书》”（）') && probe.active.sel.head===12 && document.querySelector('.pending-close')","IME commits opening punctuation");
+            await Input(w,"imeSetComposition",new {text=")",selectionStart=1,selectionEnd=1});
+            await TypeText(w,"）");
+            await Check(w,"probe.active.text.startsWith('# 城市手记“《书》”（）\\n') && probe.active.sel.head===13 && !document.querySelector('.pending-close')","IME commits closing punctuation once");
+            await TypeText(w,"【");
+            await Input(w,"dispatchKeyEvent",new {type="rawKeyDown",key="Backspace",code="Backspace",windowsVirtualKeyCode=8});
+            await Input(w,"dispatchKeyEvent",new {type="keyUp",key="Backspace",code="Backspace",windowsVirtualKeyCode=8});
+            await Check(w,"probe.active.text.startsWith('# 城市手记“《书》”（）\\n') && probe.active.sel.head===13 && !document.querySelector('.pending-close')","backspace removes an empty automatic pair");
+            await Js(w,"probe.active.view.dispatch({changes:{from:0,to:probe.active.text.length,insert:originalNote},selection:{anchor:0}})");
+            await Mouse(w,"mousePressed",2);
+            await Mouse(w,"mouseMoved",4);
+            await Mouse(w,"mouseReleased",4);
+            await Check(w,"probe.active.selection==='城市'","select text with the mouse");
+            await Mouse(w,"mousePressed",3);
+            await Mouse(w,"mouseMoved",6);
+            await Check(w,"document.querySelector('.text-drop-caret')?.hidden===false && probe.active.selection==='城市'","visible insertion point while dragging");
+            await Shot(w,"drag");
+            await Mouse(w,"mouseReleased",6);
+            await Check(w,"probe.active.text.startsWith('# 手记城市\\n') && probe.active.selection==='城市' && !document.querySelector('.text-drop-caret')","drop selected text later in the document");
+            await Js(w,"probe.active.format('undo')");
+            await Check(w,"probe.active.text===originalNote","single undo after drop");
+            await Js(w,"probe.active.view.dispatch({selection:{anchor:4,head:6}})");
+            await Mouse(w,"mousePressed",5);
+            await Mouse(w,"mouseMoved",2);
+            await Mouse(w,"mouseReleased",2);
+            await Check(w,"probe.active.text.startsWith('# 手记城市\\n') && probe.active.selection==='手记'","drop selected text earlier in the document");
+            await Js(w,"probe.active.format('undo');probe.active.view.dispatch({selection:{anchor:2,head:4}})");
+            await Mouse(w,"mousePressed",3);
+            await Mouse(w,"mouseMoved",6);
+            await Js(w,"window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+            await Mouse(w,"mouseReleased",6);
+            await Check(w,"probe.active.text===originalNote && !document.querySelector('.text-drop-caret')","cancel drag without editing");
+            await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'[跳到看板](#board)\\n\\n'+originalNote+'<a id=\"board\"></a>\\n\\n## 看板\\n\\n'},selection:{anchor:0}});probe.mode(true)");
+            await Check(w,"probe.active.article.querySelector('[data-md-anchor=board]') && !probe.active.article.innerText.includes('<a id=')","named anchor hidden in reading mode");
+            await Task.Delay(160);
+            await Js(w,"probe.active.article.querySelector('a[href=\"#board\"]').click()");
+            await Check(w,"Math.abs(probe.active.article.querySelector('[data-md-anchor=board]').getBoundingClientRect().top-probe.active.reader.getBoundingClientRect().top)<60","jump to named anchor");
+            await Js(w,"probe.active.reader.scrollTop=0;probe.mode(false);probe.active.view.dispatch({changes:{from:0,to:probe.active.text.length,insert:originalNote},selection:{anchor:0}})");
+            await Check(w,"probe.active.text===originalNote && !window._failure","editing fixture restored");
+        }
         public static async void Ready(Window w) {
             if(testStarted)return;
             testStarted=true;
@@ -72,6 +136,7 @@ namespace StarMD {
                 string sizes="s=>[1,2,3,4,5,6].map(i=>parseFloat(getComputedStyle(document.querySelector(s+i)).fontSize))";
                 Log("editor sizes "+await Js(w,"("+sizes+")('.hn.h')"));
                 await Check(w,"("+sizes+")('.hn.h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six editor levels");
+                await CheckEditing(w);
                 await Js(w,"probe.mode(true)");
                 await Check(w,"document.querySelector('.reader h6')","Markdown rendered");
                 Log("reader sizes "+await Js(w,"("+sizes+")('.reader h')"));

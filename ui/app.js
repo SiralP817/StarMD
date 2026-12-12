@@ -226,12 +226,7 @@ const events={
     if(!url)return
     safely(async()=>{
       if(/^https?:\/\//i.test(url))return rpc('link',{text:url})
-      if(url.startsWith('#')) {
-        const title=decodeURIComponent(url.slice(1)).replaceAll('-',' ').toLowerCase()
-        const i=p.structure.headings.findIndex(h=>h.title.toLowerCase()===title)
-        if(i>=0)p.jumpHeading(i)
-        return
-      }
+      if(url.startsWith('#'))return p.jumpFragment(decodeURIComponent(url.slice(1)))
       let ref=decodeURIComponent(url.split('#')[0])
       if(/\.md$/i.test(ref)&&!/^([a-z]+:|[\\/])/i.test(ref))return open({path:parent(p.note.path)+'\\'+ref.replaceAll('/','\\')})
       toast('仅支持本地 .md 链接和网页链接。')

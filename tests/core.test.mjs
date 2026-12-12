@@ -1,6 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {structure,matches,step,transform,by,base,parent} from '../ui/model.js'
+import {EditorState} from '@codemirror/state'
+import {chinesePairs,pairInput,moveText} from '../ui/editing.js'
+import {render} from '../ui/editor.js'
 const s='# 星页\n\n正文 星页 **星页** 和 _星页_ 、***星页***\n\n'+Array.from({length:5},(_,i)=>'#'.repeat(i+2)+' 星页').join('\n')+'\n\n```js\n# 星页 **星页**\n```\n\n星页\n---\n'
 const ast=structure(s)
 test('标题 1 到 6 和 Setext，排除围栏代码',()=>{
@@ -24,5 +27,56 @@ test('排序与路径',()=>{
  assert.equal([...a].sort(by('count'))[0].count,4)
  assert.equal([...a].sort(by('recent'))[0].last,2)
  assert.equal(parent('C:\\a.md'),'C:\\')
+})
+
+const editor=(doc='',anchor=0,head=anchor)=>EditorState.create({doc,selection:{anchor,head},extensions:chinesePairs})
+const type=(state,text)=>state.update(pairInput(state,text)??state.replaceSelection(text)).state
+test('中文配对，输入右侧时仅移动光标',()=>{
+ for(const [open,close] of ['“”','‘’','《》','〈〉','「」','『』','（）','【】','〔〕','［］','｛｝','〖〗','〘〙','〚〛']){
+   const started=type(editor('前后',1),open)
+   assert.equal(started.doc.toString(),'前'+open+close+'后')
+   assert.equal(started.selection.main.head,2)
+   const filled=type(started,'第一行\n🪐')
+   const done=type(filled,close)
+   assert.equal(done.doc,filled.doc)
+   assert.equal(done.selection.main.head,done.doc.length-1)
+ }
+})
+test('同类引号嵌套，只依次跳过自动补出的右引号',()=>{
+ let state=editor()
+ for(const ch of '““书””')state=type(state,ch)
+ assert.equal(state.doc.toString(),'““书””')
+ assert.equal(state.selection.main.head,5)
+ assert.equal(type(editor('”'),'”').doc.toString(),'””')
+})
+test('光标离开、左符号删除后不再跳过，粘贴内容保持原样',()=>{
+ const state=type(editor(),'《')
+ const returned=state.update({selection:{anchor:2}}).state.update({selection:{anchor:1}}).state
+ assert.equal(pairInput(returned,'》'),null)
+ const removed=state.update({changes:{from:0,to:1}}).state
+ assert.equal(pairInput(removed,'》'),null)
+ const pasted=state.update(state.replaceSelection('《粘贴》'),{userEvent:'input.paste'}).state
+ assert.equal(pasted.doc.toString(),'《《粘贴》》')
+ assert.equal(type(pasted,'》').selection.main.head,6)
+})
+test('跨行拖动含表情的文本，前移和后移保持选区',()=>{
+ const initial='甲🪐\n乙丙丁'
+ const state=editor(initial,5,1)
+ const moved=state.update(moveText(state,initial.length)).state
+ assert.equal(moved.doc.toString(),'甲丙丁🪐\n乙')
+ assert.equal(moved.sliceDoc(moved.selection.main.from,moved.selection.main.to),'🪐\n乙')
+ assert.equal(moved.update(moveText(moved,1)).state.doc.toString(),initial)
+ for(const to of [null,-1,1,2,5,100])assert.equal(moveText(state,to),null)
+})
+test('空锚点支持中英文 ID，其他 HTML 和代码示例保持原样',()=>{
+ const html=render('[看板](#board)\n\n<a id="board"></a>\n\n<a id=\'中文-1\'></a>\n\n`<a id="code"></a>`\n\n<a id="bad" onclick="bad()"></a>\n\n<script>1</script>')
+ assert.ok(html.includes('href="#board"'))
+ assert.ok(html.includes('data-md-anchor="board"'))
+ assert.ok(html.includes('data-md-anchor="中文-1"'))
+ assert.equal(html.match(/data-md-anchor=/g).length,2)
+ assert.ok(html.includes('<code>&lt;a id='))
+ assert.ok(!html.includes('<script>')&&!html.includes('<a id="bad"'))
+ assert.equal(structure('## <a id="board"></a> 看板').headings[0].title,'看板')
+ assert.equal(structure('## `<a id="board"></a>`').headings[0].title,'<a id="board"></a>')
 })
 

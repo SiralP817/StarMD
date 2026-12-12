@@ -1,5 +1,6 @@
 import {parser,GFM} from '@lezer/markdown'
 const md=parser.configure(GFM)
+export const emptyAnchor=/<a[ \t]+id[ \t]*=[ \t]*(["'])([^\s"'<>]+)\1[ \t]*>[ \t]*<\/a[ \t]*>/gi
 export function structure(text) {
   const headings=[], emphasis=[]
   md.parse(text).iterate({enter(node) {
@@ -13,7 +14,9 @@ export function structure(text) {
       }
       while(a<b && /\s/.test(text[a]))a++
       while(b>a && /\s/.test(text[b-1]))b--
-      headings.push({from:a,to:b,start:from,level:+match[2],title:text.slice(a,b).replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'})
+      const label=text.slice(a,b).replace(emptyAnchor,(tag,quote,id,index)=>
+        node.node.resolve(a+index,1).name==='HTMLTag'?'':tag)
+      headings.push({from:a,to:b,start:from,level:+match[2],title:label.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'})
     }
     if(name==='Emphasis' || name==='StrongEmphasis') {
       const m=name==='Emphasis'?1:2
