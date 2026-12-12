@@ -17,6 +17,8 @@ namespace StarMD {
         string[] startup;
         public string pending;
         string lastDir="";
+        SyncFolders.Result syncOptions;
+        System.Threading.CancellationTokenSource syncSearch;
         public string wid=Guid.NewGuid().ToString("N");
         const string Origin="https://starmd.local/";
         public HashSet<string> open=new HashSet<string>();
@@ -73,7 +75,7 @@ namespace StarMD {
                 e.Cancel=true;
                 if(!closing) {closing=true;Send("exit",null);}
             };
-            FormClosed+=(s,e)=>{drag.Dispose();Hub.Windows.Remove(this);browser.Dispose();};
+            FormClosed+=(s,e)=>{if(syncSearch!=null)syncSearch.Cancel();drag.Dispose();Hub.Windows.Remove(this);browser.Dispose();};
         }
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
@@ -151,7 +153,7 @@ namespace StarMD {
                 if(r.cmd=="hello") {
                     ready=true;
                     string state=await Hub.IO(()=>Json.Encode(new {kind="state",data=Hub.V.State()})); Post(state);
-                    Send("hello",new {registered=Association.Registered(), folder=Program.exchange,detached=pending!=null,fullscreen=fullScreen});
+                    Send("hello",new {registered=Association.Registered(),detached=pending!=null,fullscreen=fullScreen});
                     if(pending!=null) { Send("adopt",new {uid=pending});pending=null; }
                     ReceiveArgs(startup);startup=new string[0]; Hub.Start();
 #if TESTING
@@ -181,6 +183,32 @@ namespace StarMD {
                 lastDir=Path.GetDirectoryName(d.FileName);return Disk.Full(d.FileName);
             }
         }
+        string PickSyncRoot() {
+#if TESTING
+            if(Probe.SyncRoot!=null)return Probe.SyncRoot;
+#endif
+            var path=Hub.V.sync;
+            if(String.IsNullOrEmpty(path))path=Environment.GetEnvironmentVariable("OneDriveConsumer")??Environment.GetEnvironmentVariable("OneDrive");
+            using(var d=new FolderBrowserDialog {Description="选择上级文件夹，或直接选择 StarMDSync。保存设置后才会启用同步。",ShowNewFolderButton=true}) {
+                if(!String.IsNullOrEmpty(path) && Directory.Exists(path))d.SelectedPath=path;
+                return d.ShowDialog(this)==DialogResult.OK?d.SelectedPath:null;
+            }
+        }
+        async Task<SyncFolders.Result> ChooseSync() {
+            string root=PickSyncRoot();
+            if(String.IsNullOrEmpty(root))return null;
+            if(syncSearch!=null)syncSearch.Cancel();
+            using(var cts=new System.Threading.CancellationTokenSource()) {
+                syncSearch=cts;
+                try {
+                    var result=await Task.Run(()=>SyncFolders.Search(root,cts.Token));
+                    if(cts.IsCancellationRequested)return null;
+                    syncOptions=result;
+                    return result;
+                } catch(OperationCanceledException) {return null;}
+                finally {if(syncSearch==cts)syncSearch=null;}
+            }
+        }
         public async Task<object> Dispatch(Request r) {
             var v=Hub.V;
             switch(r.cmd) {
@@ -188,6 +216,8 @@ namespace StarMD {
                 case "minimize": WindowState=FormWindowState.Minimized;return null;
                 case "windowClose": BeginInvoke(new Action(Close));return null;
                 case "pick": return Pick(true);
+                case "pickSync":return await ChooseSync();
+                case "cancelSyncSearch":if(syncSearch!=null)syncSearch.Cancel();return null;
                 case "new":
                 case "copy": {
                     string p=NewPath(r.path);
@@ -276,6 +306,7 @@ namespace StarMD {
                     case "settings":
                         var p=r.settings;
                         p.interval=Math.Min(5000,Math.Max(1000,p.interval));p.size=Math.Min(36,Math.Max(12,p.size));p.width=Math.Min(460,Math.Max(192,p.width));
+                        if(r.path!=null)Hub.X.Select(r.path,syncOptions);
                         v.db.settings=p;v.Touch(false);break;
                     case "folder":
                         if(!v.db.roots.Contains(r.path,Vault.Eq))v.db.roots.Add(r.path);

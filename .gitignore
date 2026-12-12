@@ -9,6 +9,8 @@
 .vscode/
 **/vault.json
 **/Vault同步/
+**/StarMDSync/
+**/sync.json
 **/WebView2/
 Thumbs.db
 Desktop.ini

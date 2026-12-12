@@ -9,11 +9,69 @@ class VaultTest {
         if(!b)throw new Exception("FAIL: "+label);
         Console.WriteLine("PASS "+label);ok++;
     }
+    static void Locations(string root) {
+        var data=Path.Combine(root,"localState");
+        var share=Directory.CreateDirectory(Path.Combine(root,"自选同步父目录")).FullName;
+        var first=new Vault(data);
+        var exchange=new Exchange(first);
+        exchange.Run(true);
+        first.Flush();
+        Check(first.sync==null && !File.Exists(Path.Combine(data,"sync.json")),"fresh install stays local");
+        var cancel=System.Threading.CancellationToken.None;
+        var created=SyncFolders.Search(share,cancel);
+        string dir=Path.Combine(share,"StarMDSync");
+        Check(created.create && created.paths.Single()==dir && !Directory.Exists(dir),"folder discovery does not create before save");
+        exchange.Select(dir,created);
+        var mine=Path.Combine(dir,first.db.device+".json");
+        Check(File.Exists(mine) && Directory.GetFiles(dir).Length==1 && SyncFolders.Read(data)==dir,"save creates one sync folder and one device manifest");
+        Check(new Vault(data).sync==dir,"selected path survives restart");
+        var direct=SyncFolders.Search(dir+Path.DirectorySeparatorChar,cancel);
+        Check(!direct.create && direct.paths.Single()==dir && !Directory.Exists(Path.Combine(dir,"StarMDSync")),"direct selection avoids nested StarMDSync");
+        var deep=Directory.CreateDirectory(Path.Combine(root,"nested","文件集合","笔记","StarMDSync")).FullName;
+        var fromTop=SyncFolders.Search(Path.Combine(root,"nested"),cancel);
+        Check(!fromTop.create && fromTop.paths.Single()==deep,"recursive matching finds existing directory");
+        var other=Directory.CreateDirectory(Path.Combine(root,"nested","另外一份","StarMDSync")).FullName;
+        var several=SyncFolders.Search(Path.Combine(root,"nested"),cancel);
+        Check(!several.create && several.paths.Count==2 && several.paths.Contains(other) && several.paths.Contains(deep),"multiple candidates returned for explicit selection");
+        bool blocked=false;
+        try {exchange.Select(Path.Combine(share,"wrong","StarMDSync"),several);}catch(InvalidOperationException){blocked=true;}
+        Check(blocked && first.sync==dir && SyncFolders.Read(data)==dir,"reject unlisted targets and retain previous setting");
+        var before=Disk.Stamp(mine);
+        exchange.Select(deep,several);
+        var deepMine=Path.Combine(deep,first.db.device+".json");
+        Check(first.sync==deep && File.Exists(deepMine)&& Disk.Stamp(mine)==before && Directory.GetFiles(other).Length==0,"switch writes only chosen location and keeps previous index");
+        var moved=deep+"-offline";
+        Directory.Move(deep,moved);
+        exchange.Run(true);
+        Check(!Directory.Exists(deep) && first.syncText=="同步暂不可用","temporarily unavailable folder never recreated");
+        Directory.Move(moved,deep);
+        exchange.Run(true);
+        Check(first.syncText=="StarMDSync","sync resumes when folder returns");
+        exchange.Select("",null);
+        Check(first.sync==null && new Vault(data).sync==null && File.Exists(deepMine),"local-only preference persists and preserves synced files");
+        var collision=Directory.CreateDirectory(Path.Combine(root,"collision")).FullName;
+        File.WriteAllText(Path.Combine(collision,"StarMDSync"),"保留");
+        blocked=false;
+        try {SyncFolders.Search(collision,cancel);}catch(IOException){blocked=true;}
+        Check(blocked && File.ReadAllText(Path.Combine(collision,"StarMDSync"))=="保留","name collision never overwrites an existing file");
+        var old=Directory.CreateDirectory(Path.Combine(root,"迁移","Vault同步")).FullName;
+        var owner=new Vault(Path.Combine(root,"previousVersion"),old);
+        var paper=Path.Combine(root,"migration.md");
+        File.WriteAllText(paper,"# 旧笔记");
+        var prior=owner.Track(paper);owner.Open(prior,true);owner.Position(prior,2,46,.4,true);prior.Release();
+        new Exchange(owner).Run(true);owner.Flush();
+        var renamed=Path.Combine(root,"迁移","StarMDSync");
+        Directory.Move(old,renamed);
+        var reader=new Vault(Path.Combine(root,"anotherDevice"));
+        new Exchange(reader).Select(renamed,SyncFolders.Search(Path.Combine(root,"迁移"),cancel));
+        Check(reader.Find(prior.uid).cursor==2 && reader.Find(prior.uid).total==1 && reader.Find(prior.uid).reading,"renamed v1.0.0 folder preserves UID, count and reading position");
+    }
     static void Main(string[] args) {
         string root=Path.GetFullPath(args[0]);
         Directory.CreateDirectory(root);
+        Locations(root);
         string a=Path.Combine(root,"a"), b=Path.Combine(root,"b"), od=Path.Combine(root,"exchange"), vault=Path.Combine(root,"folder");
-        Directory.CreateDirectory(vault);
+        Directory.CreateDirectory(vault);Directory.CreateDirectory(od);
         string p=Path.Combine(vault,"空 格.MD"),txt=Path.Combine(vault,"fake.txt"),moved=Path.Combine(root,"文件夹外.md");
         string s="# 标题\r\n\r\n**粗体**";
         File.WriteAllText(p,s,new UTF8Encoding(true));File.WriteAllText(txt,s);

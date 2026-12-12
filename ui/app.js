@@ -2,7 +2,7 @@ import {icon,icons} from './icons.js'
 import {Page} from './editor.js'
 import {base,parent,esc,by,formats} from './model.js'
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
-let state,settings,registered=false,syncDir,side='history',filterKind='recent',filterValue='',active=null,pages=[],serial=0,saveTimer,toastTimer,menuFns=[],lastActive=null,scan=false,closing=false,dragging=null,sideEpoch=0,isDetached=false
+let state,settings,registered=false,side='history',filterKind='recent',filterValue='',active=null,pages=[],serial=0,saveTimer,toastTimer,menuFns=[],lastActive=null,scan=false,closing=false,dragging=null,sideEpoch=0,isDetached=false
 const pending=new Map(), bridge=window.chrome.webview
 let fullScreen=false
 function fullScreenState(value) {
@@ -66,7 +66,7 @@ function update(s) {
     if(n)p.note=n
   }
   $('#syncStatus').textContent=state.syncText
-  $('#refresh').title=(syncDir||'仅本机')+'\n刷新文件和阅读记录'
+  $('#refresh').title=(state.syncDir||'仅本机')+'\n刷新文件和阅读记录'
   if(state.warning && state.warning!==before?.warning)toast(state.warning)
   tabs()
   if(active)renderDoc()
@@ -439,28 +439,78 @@ async function category(n) {
 async function prefs() {
   const fonts=await rpc('fonts'),p={...settings}
   const colorFields=[['background','背景'],['foreground','文字'],['gray','灰色'],['accent','主高亮'],['blue','链接']]
-  const html=`<h3>编辑与阅读</h3>
+  const html=`<div class="syncTitle"><h3>阅读记录同步</h3>
+   <button id="syncLocal" type="button" class="borderBtn">仅本机</button>
+   <button id="syncPick" type="button" class="borderBtn">${icon('folderOpen')}选择文件夹</button></div>
+   <div class="syncPath" id="syncPath"></div>
+   <select class="wide" id="syncMatches" aria-label="选择找到的 StarMDSync" hidden></select>
+   <p class="smallText" id="syncHint" role="status"></p>
+   <p class="smallText">选择上级文件夹后，会在其子目录中查找或新建 StarMDSync。只同步路径、分类和阅读记录等索引，不复制正文。</p>
+   <h3>编辑与阅读</h3>
    <label class="setting">全局字体<select id="font">${[...new Set([p.font,...fonts])].map(f=>`<option ${p.font===f?'selected':''}>${esc(f)}</option>`).join('')}</select></label>
    <label class="setting">正文字号（px）<input type="number" min="12" max="36" id="size" value="${p.size}" required></label>
    <label class="setting">自动保存间隔（1000–5000 ms）<input type="number" min="1000" max="5000" id="interval" value="${p.interval}" required></label>
    <h3>界面颜色</h3><div class="colors">${colorFields.map(([k,label])=>`<label class="setting"><input type="color" id="color-${k}" value="${p[k]}">${label}</label>`).join('')}<button class="borderBtn" type="button" id="resetColor">恢复默认</button></div>
    <h3>Windows 打开方式</h3>
    <div class="setting"><button class="borderBtn" type="button" id="register"></button><button class="borderBtn" type="button" id="defaultApp">选择默认应用 ${icon('show')}</button></div>
-   <p class="smallText">仅关联 .md。注册后，在 Windows 默认应用中搜索 .md 并选择 StarMD。</p>
-   <h3>阅读记录</h3>
-   <p class="smallText">${syncDir?'同步目录 · '+esc(syncDir)+'<br>仅在绝对路径与文件内容均相同时合并记录。不会复制或替换原文。':'尚未检测到 OneDrive，记录仅保存在本机。'}</p>`
+   <p class="smallText">仅关联 .md。注册后，在 Windows 默认应用中搜索 .md 并选择 StarMD。</p>`
   const done=openDialog('全局设置',html,'保存设置')
+  const modal=$('#modal'),form=modal.querySelector('form'),pick=$('#syncPick'),local=$('#syncLocal')
+  const matches=$('#syncMatches'),pathLabel=$('#syncPath'),hint=$('#syncHint'),submit=form.querySelector('[type=submit]')
+  let choice,searching=false,saving=false
+  function syncView(message='') {
+    const folder=choice===undefined?state.syncDir:choice
+    pathLabel.textContent=folder||'仅保存在本机'
+    pathLabel.title=folder||''
+    local.hidden=!folder&&matches.hidden
+    hint.textContent=message
+    pick.disabled=local.disabled=searching||saving
+    submit.disabled=searching||saving||(!matches.hidden&&!matches.value)
+  }
+  syncView(state.syncText==='同步暂不可用'?'当前目录不可用。请检查连接或重新选择。':'')
+  local.onclick=()=>{choice='';matches.hidden=true;syncView('保存后停止同步，原目录和已有记录会保留。')}
+  matches.onchange=()=>{choice=matches.value;syncView('保存后使用所选目录。')}
+  pick.onclick=async()=>{
+    searching=true;syncView('正在选择或查找 StarMDSync…')
+    let message=''
+    try {
+      const result=await rpc('pickSync')
+      if(!result || !modal.open || !form.isConnected)return
+      matches.hidden=result.paths.length<2
+      matches.replaceChildren()
+      if(matches.hidden) {
+        choice=result.paths[0]
+        message=result.create?'保存时将在此位置新建目录。':'已找到现有目录，保存后使用。'
+      } else {
+        choice=undefined
+        matches.add(new Option('请选择一个同步目录','',true,true))
+        for(const path of result.paths)matches.add(new Option(path,path))
+        message=`找到 ${result.paths.length} 个 StarMDSync，请选择其中一个。`
+      }
+      if(result.skipped)message+=` 已跳过 ${result.skipped} 个不可访问或重定向的目录。`
+    } catch(e) {message=e.message}
+    finally {searching=false;if(form.isConnected)syncView(message)}
+  }
   $('#resetColor').onclick=()=>colorFields.forEach(([k],i)=>$('#color-'+k).value=['#181818','#ffffff','#a3a3a3','#e5bd78','#85b6f8'][i])
   const regLabel=()=>$('#register').textContent=registered?'取消注册 StarMD':'注册到「打开方式」'
   regLabel()
   $('#register').onclick=()=>safely(async()=>{registered=await rpc('register',{enable:!registered});regLabel()})
   $('#defaultApp').onclick=()=>send('default')
-  if(await done) {
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    if(submit.disabled||saving)return
     const next={font:$('#font').value,size:+$('#size').value,interval:+$('#interval').value}
     for(const [k] of colorFields)next[k]=$('#color-'+k).value
-    if(next.foreground===next.background){toast('背景与文字不能使用同一种颜色。');return}
-    await configure(next);toast('设置已应用到所有窗口')
+    if(next.foreground===next.background){syncView('背景与文字不能使用同一种颜色。');hint.scrollIntoView({block:'nearest'});return}
+    saving=true;syncView('正在保存…')
+    try {
+      await rpc('settings',{settings:{...settings,...next},path:choice})
+      if(form.isConnected)modal.close('ok')
+      toast('设置已应用到所有窗口')
+    } catch(err) {saving=false;syncView(err.message);hint.scrollIntoView({block:'nearest'})}
   }
+  await done
+  if(searching)send('cancelSyncSearch')
 }
 
 async function runScan(folder=false) {
@@ -639,7 +689,7 @@ bridge.addEventListener('message',({data:m})=>{
   const d=m.data
   safely(async()=>{
     switch(m.kind) {
-      case 'hello':registered=d.registered;syncDir=d.folder;isDetached=d.detached;fullScreenState(d.fullscreen);break
+      case 'hello':registered=d.registered;isDetached=d.detached;fullScreenState(d.fullscreen);break
       case 'fullscreen':fullScreenState(d);break
       case 'state':update(d);break
       case 'error':fail(d);break

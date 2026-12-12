@@ -29,7 +29,7 @@ Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
 ## 源码结构
 
 - `native/Vault.cs` 管理文件 ID、UID、编码、移动识别、写入校验与本机索引。
-- `native/Exchange.cs` 管理 OneDrive 每设备索引。只有绝对路径和 SHA-256 同时吻合的记录才会合并。
+- `native/SyncFolders.cs` 负责查找 `StarMDSync` 和保存本机目录选择。`native/Exchange.cs` 负责每台设备的索引，只有笔记绝对路径和 SHA-256 同时吻合的记录才会合并。
 - `native/Shell.cs` 和 `native/Window.cs` 提供桌面窗口、系统打开方式、WebView2 通信和标签移动。
 - `ui/model.js` 处理 Markdown 结构、查找、格式和排序。`ui/editor.js` 实现 CodeMirror 6 编辑与 Markdown 阅读。`ui/app.js` 管理界面和标签状态。
 - `Icon.cs` 生成多分辨率黑白图标。`tests` 包含原生、前端和集成测试。

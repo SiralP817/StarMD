@@ -8,12 +8,13 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 namespace StarMD {
     public static class Probe {
+        public static string SyncRoot;
         static string md,second;
         static bool testStarted;
         static System.Threading.Timer timeout;
         public static void Run(string[] args) {
             string root=Path.GetFullPath(args[0]); Directory.SetCurrentDirectory(root);
-            Program.data=Path.Combine(root,"device");Program.exchange=Path.Combine(root,"mirror");
+            Program.data=Path.Combine(root,"device");
             var notes=Path.Combine(root,"测试笔记");Directory.CreateDirectory(notes);
             md=Path.Combine(notes,"城市手记.md");second=Path.Combine(notes,"暮色与灯光.md");
             if(args.Length==2 && args[1]=="--forward"){Program.Boot(new[]{second});return;}
@@ -99,7 +100,33 @@ namespace StarMD {
                 await Js(w,"probe.prefs()");
                 await Check(w,"document.querySelector('#modal').open","settings");
                 await Shot(w,"settings");
-                await Js(w,"document.querySelector('#modal').close();probe.selectPage(probe.pages[0]);document.querySelector('[data-do=outline]').click();window.dispatchEvent(new Event('focus'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}))");
+                SyncRoot=Directory.CreateDirectory(Path.Combine(Directory.GetCurrentDirectory(),"云端索引")).FullName;
+                var proposed=Path.Combine(SyncRoot,"StarMDSync");
+                await Js(w,"document.querySelector('#syncPick').click()");
+                await Check(w,"document.querySelector('#syncPath').textContent==="+Json.Encode(proposed),"preview chosen location");
+                await Js(w,"document.querySelector('#modal .actions [data-cancel]').click()");
+                await Task.Delay(150);
+                if(Directory.Exists(proposed) || File.Exists(Path.Combine(Program.data,"sync.json")))throw new Exception("cancel created folder");
+                Log("PASS cancel leaves settings and directory untouched");
+                await Js(w,"probe.prefs()");
+                await Check(w,"document.querySelector('#modal').open && document.querySelector('#syncPath').textContent.includes('仅保存在本机')","fresh settings local only");
+                await Js(w,"document.querySelector('#syncPick').click()");
+                await Check(w,"document.querySelector('#syncPath').textContent==="+Json.Encode(proposed),"reselect parent");
+                await Js(w,"document.querySelector('#modal [type=submit]').click()");
+                await Check(w,"!document.querySelector('#modal').open && probe.state.syncDir==="+Json.Encode(proposed)+" && document.querySelector('#syncStatus').textContent==='StarMDSync'","save creates StarMDSync and updates live status");
+                if(!File.Exists(Path.Combine(proposed,Hub.V.db.device+".json")) || SyncFolders.Read(Program.data)!=proposed)throw new Exception("preference not saved");
+                var nested=Directory.CreateDirectory(Path.Combine(SyncRoot,"第二个","StarMDSync")).FullName;
+                await Js(w,"probe.prefs()");
+                await Check(w,"document.querySelector('#modal').open","reopen sync preferences");
+                await Js(w,"document.querySelector('#syncPick').click()");
+                await Check(w,"!document.querySelector('#syncMatches').hidden && document.querySelector('#syncMatches').options.length===3 && document.querySelector('#modal [type=submit]').disabled","multiple matches require an explicit choice");
+                await Js(w,"{const el=document.querySelector('#syncMatches');el.value="+Json.Encode(nested)+";el.dispatchEvent(new Event('change'));document.querySelector('#modal [type=submit]').click()}");
+                await Check(w,"!document.querySelector('#modal').open && probe.state.syncDir==="+Json.Encode(nested),"switch active sync folder without restart");
+                await Js(w,"probe.prefs()");
+                await Check(w,"document.querySelector('#modal').open","local-only control");
+                await Js(w,"document.querySelector('#syncLocal').click();document.querySelector('#modal [type=submit]').click()");
+                await Check(w,"!document.querySelector('#modal').open && !probe.state.syncDir && document.querySelector('#syncStatus').textContent==='仅本机'","disable sync without deleting notes");
+                await Js(w,"probe.selectPage(probe.pages[0]);document.querySelector('[data-do=outline]').click();window.dispatchEvent(new Event('focus'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}))");
                 await Check(w,"document.body.classList.contains('fold')","F9 collapse");
                 await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}));probe.active.el.dispatchEvent(new MouseEvent('contextmenu',{clientX:400,clientY:120,bubbles:true}))");
                 await Check(w,"!document.querySelector('#menu').hidden && document.querySelector('#menu').innerText.includes('[**, **]')","context menu syntax");

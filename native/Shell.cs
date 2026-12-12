@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.Core;
 namespace StarMD {
     public static class Program {
         public const string Name="StarMD";
-        public static string data,exchange;
+        public static string data;
         public static byte[] Bytes(string name) {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using(var m=new MemoryStream()) {s.CopyTo(m); return m.ToArray();}
@@ -33,9 +33,6 @@ namespace StarMD {
                 AppDomain.CurrentDomain.AssemblyResolve+=Resolve;
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                 data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StarMD");
-                var drive=Environment.GetEnvironmentVariable("OneDriveConsumer");
-                if(String.IsNullOrEmpty(drive)) drive=Environment.GetEnvironmentVariable("OneDrive");
-                if(!String.IsNullOrEmpty(drive) && Directory.Exists(drive)) exchange=Path.Combine(drive,@"Workspace\output\StarMD\Vault同步");
 #if TESTING
                 Probe.Run(args);
 #else
@@ -127,7 +124,7 @@ namespace StarMD {
         static volatile bool needScan;
         public static Task<CoreWebView2Environment> env;
         public static void Init() {
-            V=new Vault(Program.data,Program.exchange); X=new Exchange(V);
+            V=new Vault(Program.data); X=new Exchange(V);
             env=CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.data,"WebView2"));
             pulse.Tick+=Pulse;
         }

@@ -11,6 +11,14 @@ namespace StarMD {
         long retryAt;
         string lastOutput;
         public Exchange(Vault v) {this.v=v;}
+        public void Select(string path,SyncFolders.Result offered) {
+            SyncFolders.Save(v.folder,path,offered);
+            v.sync=String.IsNullOrEmpty(path)?null:path;
+            stamps.Clear();lastOutput=null;retryAt=0;
+            v.exportPending=true;v.redraw=true;
+            v.syncText=v.sync==null?"仅本机":"等待同步";
+            Run(true);
+        }
         static bool LocalMd(string p) {
             try {
                 return !String.IsNullOrEmpty(p) && p.Length>3 && p[1]==':' && p[2]=='\\' &&
@@ -61,7 +69,7 @@ namespace StarMD {
             if(v.sync==null) return;
             var old=v.syncText;
             try {
-                Directory.CreateDirectory(v.sync);
+                if(!Directory.Exists(v.sync))throw new DirectoryNotFoundException();
                 string mine=Path.Combine(v.sync,v.db.device+".json");
                 long now=Vault.Now();
                 if(force || now>retryAt) {stamps.Clear(); retryAt=now+120000;}
@@ -89,7 +97,7 @@ namespace StarMD {
                     }
                     v.exportPending=false;
                 }
-                v.syncText=failed>0?"部分索引待重试":"OneDrive 索引";
+                v.syncText=failed>0?"部分索引待重试":"StarMDSync";
             } catch(Exception) {v.syncText="同步暂不可用";}
             if(old!=v.syncText) v.redraw=true;
         }

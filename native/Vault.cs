@@ -181,6 +181,12 @@ namespace StarMD {
             if(uids.ContainsKey(r.uid)) return;
             uids.Remove(n.uid); n.uid=r.uid; n.born=r.born; uids.Add(n.uid,n);Touch();redraw=true;
         }
+        public Vault(string data):this(data,null) {
+            try {
+                sync=SyncFolders.Read(data);
+                if(sync!=null)syncText="等待同步";
+            } catch(Exception) {syncText="请重选同步目录";}
+        }
         public Vault(string data,string exchange) {
             folder=data; Directory.CreateDirectory(folder); index=Path.Combine(folder,"vault.json"); sync=exchange;
             db=File.Exists(index)?Json.Load<Database>(index):new Database();
@@ -198,7 +204,7 @@ namespace StarMD {
         public Note ByPath(string path) {Note n;paths.TryGetValue(path,out n);return n;}
         public Note ByUid(string uid) {Note n;uids.TryGetValue(uid,out n);return n;}
         public object State() {
-            return new { notes=db.notes.Select(n=>n.View()).ToArray(), categories=db.categories,roots=db.roots,settings=db.settings,syncText,warning };
+            return new { notes=db.notes.Select(n=>n.View()).ToArray(), categories=db.categories,roots=db.roots,settings=db.settings,syncDir=sync,syncText,warning };
         }
         public void Flush() {
             if(changed) { Json.Save(index,db); changed=false; }
