@@ -1,0 +1,78 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using StarMD;
+class VaultTest {
+    static int ok;
+    static void Check(bool b,string label) {
+        if(!b)throw new Exception("FAIL: "+label);
+        Console.WriteLine("PASS "+label);ok++;
+    }
+    static void Main(string[] args) {
+        string root=Path.GetFullPath(args[0]);
+        Directory.CreateDirectory(root);
+        string a=Path.Combine(root,"a"), b=Path.Combine(root,"b"), od=Path.Combine(root,"exchange"), vault=Path.Combine(root,"folder");
+        Directory.CreateDirectory(vault);
+        string p=Path.Combine(vault,"空 格.MD"),txt=Path.Combine(vault,"fake.txt"),moved=Path.Combine(root,"文件夹外.md");
+        string s="# 标题\r\n\r\n**粗体**";
+        File.WriteAllText(p,s,new UTF8Encoding(true));File.WriteAllText(txt,s);
+        var v=new Vault(a,od); v.db.roots.Add(vault);v.Scan();
+        Check(v.db.notes.Count==1 && !Disk.IsMD(txt) && !Disk.IsMD("a.mdx"),"md-only");
+        var n=v.db.notes.Single();var uid=n.uid;
+        Check(File.ReadAllText(p)==s && Directory.GetFiles(vault).Length==2,"no frontmatter or sidecars");
+        v.Open(n,true);v.Position(n,8,96,0.35,true);v.Tag(n,"写作");
+        v.Save(n,n.hash,"# 标题\n\n**粗体**\n\n修订");
+        Check(File.ReadAllBytes(p).Take(3).SequenceEqual(new byte[]{239,187,191}) && File.ReadAllText(p)==s+"\r\n\r\n修订","UTF8 BOM and CRLF save");
+        File.Move(p,moved);
+        v.Save(n,n.hash,"移出文件夹后编辑");
+        Check(n.path==moved && n.uid==uid && !File.Exists(p) && File.ReadAllText(moved)=="移出文件夹后编辑","open handle follows move outside vault and saves");
+        n.Release();v.Flush();
+        v=new Vault(a,od);n=v.Find(uid);
+        Check(n.count==1 && n.scroll==96 && n.cursor==8 && n.reading && n.category=="写作","restart history, reading position and category");
+        var renamed=Path.Combine(root,"重命名.md");File.Move(moved,renamed);v.Scan();
+        Check(n.path==renamed && !n.missing && n.uid==uid,"offline rename");
+        var elsewhere=Path.Combine(root,"未索引文件夹");
+        Directory.CreateDirectory(elsewhere);
+        var offline=Path.Combine(elsewhere,"移动后.md");
+        File.Move(renamed,offline);
+        v.Scan();Check(n.path==offline && n.uid==uid,"offline move into unrelated directory by NTFS file index");
+        renamed=offline;
+        var copy=Path.Combine(vault,"copy.md");File.Copy(renamed,copy);v.Scan();
+        Check(v.Track(copy).uid!=uid,"identical copy receives independent UID");
+        var x=new Exchange(v);x.Run(true);v.Flush();
+        var v2=new Vault(b,od);var x2=new Exchange(v2);x2.Run(true);
+        var r=v2.Find(uid);
+        Check(r.path==renamed && r.total==1 && r.cursor==8 && r.category=="写作" && r.reading,"device B exact path & digest imports");
+        v2.Open(r,true);v2.Position(r,4,21,.1,false);r.Release();x2.Run(true);
+        x.Run(true);x.Run(true);
+        Check(n.cursor==4 && !n.reading && n.total==2,"two-way metadata, no double counting");
+        File.WriteAllText(renamed,"外部编辑");
+        var c=new Vault(Path.Combine(root,"c"),od);new Exchange(c).Run(true);
+        Check(c.db.notes.All(q=>q.path!=renamed),"same path different bytes skipped");
+        v.Open(n,true);
+        File.WriteAllText(renamed,"新外部文件");
+        bool fail=false;try {v.Save(n,n.hash,"cannot overwrite");}catch(InvalidOperationException){fail=true;}
+        Check(fail && File.ReadAllText(renamed)=="新外部文件","concurrent modification safely rejected");
+        v.Open(n,false);n.Release();
+        var remote=Path.Combine(vault,"another.md");File.Move(renamed,remote);
+        var d=new Vault(Path.Combine(root,"d"),od);new Exchange(d).Run(true);
+        Check(!File.Exists(renamed) && d.db.notes.All(q=>q.uid!=uid),"missing path skipped without restoring originals");
+        v.Scan();
+        Check(n.path==remote && n.uid==uid,"move between folders while closed");
+        File.Delete(remote);File.WriteAllText(remote,"不同内容，占用旧路径");
+        v.Scan(); Check(n.missing && v.Track(remote).uid!=uid,"replacement with same filename not conflated");
+        var bad=Path.Combine(root,"bad.md");File.WriteAllText(bad,"不同内容");
+        fail=false;try{v.Relocate(n,bad);}catch(IOException){fail=true;}
+        Check(fail && n.missing,"manual relink refuses mismatch");
+        File.WriteAllText(bad,"新外部文件");var candidate=v.Track(bad);
+        Check(v.MoveCandidate(candidate)==n,"unique missing byte match offered before opening");
+        v.Relocate(n,bad);
+        Check(!n.missing && n.path==bad && n.uid==uid,"manual cross-volume style relink by digest");
+        var utf=Path.Combine(root,"utf.md");File.WriteAllText(utf,"段落\n第二行",Encoding.Unicode);
+        var wide=v.Track(utf);v.Open(wide,true);v.Save(wide,wide.hash,"新段\n第二行");wide.Release();
+        Check(wide.encoding=="UTF-16 LE" && File.ReadAllText(utf)=="新段\n第二行","UTF16 LE roundtrip");
+        v.Flush(); var restored=new Vault(a,null);Check(restored.db.notes.Select(q=>q.uid).Distinct().Count()==restored.db.notes.Count,"unique UID after reload");
+        Console.WriteLine("TOTAL "+ok);
+    }
+}

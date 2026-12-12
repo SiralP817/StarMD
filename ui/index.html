@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="app.css">
+<title>StarMD</title>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><img src="icon.png" alt=""><strong>StarMD</strong><button data-do="side" title="切换侧栏  F9" data-i="panel"></button></div>
+  <div id="tabs"></div>
+  <button title="新建文件  Ctrl+N" data-do="new" data-i="plus"></button>
+  <div class="spacer"></div>
+  <button title="打开文件  Ctrl+O" data-do="pick" data-i="folderOpen"></button>
+  <button title="查找  Ctrl+F" data-do="find" data-i="search"></button>
+  <button title="全局设置  Ctrl+," data-do="prefs" data-i="settings"></button>
+  <div class="winBtns">
+    <button title="最小化" data-do="minimize" data-i="rule" hidden></button>
+    <button title="全屏  F11" data-do="fullscreen" data-i="maximize"></button>
+    <button title="关闭窗口  Alt+F4" data-do="windowClose" data-i="x" hidden></button>
+  </div>
+</header>
+<div class="body">
+<aside>
+  <div class="segments" id="sideTabs">
+    <button data-do="history"><i data-i="history"></i>历史</button>
+    <button data-do="outline"><i data-i="outline"></i>目录</button>
+    <button data-do="files"><i data-i="files"></i>文件</button>
+  </div>
+  <section id="sideContent"></section>
+  <div class="sideBottom">
+    <button data-do="scan" title="刷新文件及同步索引" id="refresh"><i data-i="sync"></i><span id="syncStatus">本地索引</span></button>
+    <span id="sideKey" title="F9 切换侧栏">F9</span>
+  </div>
+  <div id="handle"></div>
+</aside>
+<main>
+  <section id="home">
+    <div class="homeTop">
+      <div class="homeHead"><h1 id="homeTitle">最近打开</h1><span class="badge" id="homeCount"></span><span class="spacer"></span>
+        <button class="borderBtn" data-do="pick"><i data-i="folderOpen"></i>打开文件</button>
+        <button class="primary" data-do="new"><i data-i="plus"></i>新建文件</button>
+      </div>
+      <div class="homeControls">
+        <label class="searchbox"><i data-i="search"></i><input id="filter" placeholder="搜索文件名或路径" autocomplete="off" spellcheck="false"><button data-do="clearFilter" data-i="x" hidden></button><kbd>Ctrl F</kbd></label>
+        <label class="sort"><i data-i="sort"></i><select id="sort" title="排序方式"><option value="recent">最近打开</option><option value="name">文件名称</option><option value="count">打开次数</option></select><i data-i="down"></i></label>
+      </div>
+    </div>
+    <div id="list"></div>
+    <section class="empty" id="welcome" hidden>
+      <svg class="art" viewBox="0 0 330 194" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="paper" x1=".1" y1=".02" x2=".9" y2="1"><stop stop-color="#393835"/><stop offset="1" stop-color="#222221"/></linearGradient>
+          <linearGradient id="edge" x1="0" y1="0" x2=".9" y2="1"><stop stop-color="currentColor"/><stop offset="1" stop-color="#645746"/></linearGradient>
+          <radialGradient id="aura"><stop stop-color="currentColor" stop-opacity=".07"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+          <path id="spark" d="M0-16C1.8-5.5 4-2 15 0Q17 .6 15 1C4 3 2 6 0 16Q-.6 18-1 16C-3 5-5 3-16 1Q-18 .5-16 0C-5-2-3-5-1-16Q-.5-18 0-16Z"/>
+        </defs>
+        <ellipse cx="165" cy="100" rx="155" ry="96" fill="url(#aura)"/>
+        <g stroke="currentColor" stroke-opacity=".25" stroke-width="1"><ellipse cx="165" cy="108" rx="137" ry="33" transform="rotate(-14 165 108)" stroke-dasharray="2 5"/>
+        <path d="M74 143l-5 14M65 148l13 5M256 105l-2 9M251 108l9 3"/></g>
+        <g stroke-linejoin="round" stroke-width="1.4">
+          <g transform="rotate(-16 161 107)"><rect x="103" y="36" width="97" height="123" rx="9" fill="#202020" stroke="#555451"/><path d="M120 56h53m-53 12h38" stroke="#464646"/></g>
+          <g transform="rotate(13 170 100)"><rect x="137" y="36" rx="9" width="93" height="123" fill="#242422" stroke="#726451"/></g>
+          <g transform="rotate(-4 169 106)">
+            <rect x="118" y="31" width="101" height="133" rx="9" fill="url(#paper)" stroke="url(#edge)"/>
+            <path d="M138 94h59m-59 12h48m-48 12h57m-57 12h31" stroke="#8b8476" stroke-width="2.6" stroke-linecap="round" opacity=".7"/>
+            <use href="#spark" transform="translate(153 63) scale(.84)" fill="currentColor"/>
+            <use href="#spark" transform="translate(169 52) scale(.28)" fill="currentColor"/>
+          </g>
+        </g>
+        <g fill="currentColor"><use href="#spark" transform="translate(245 43) scale(.82)"/><use href="#spark" transform="translate(265 57) scale(.32)"/><use href="#spark" transform="translate(72 91) scale(.43)"/><circle cx="83" cy="52" r="1.6"/><circle cx="227" cy="156" r="1.7"/><circle cx="52" cy="112" r="1"/></g>
+      </svg>
+      <h2>打开你的第一篇笔记</h2>
+      <p>文件留在原处，直接阅读和编辑。StarMD 会记住你上次读到的位置。</p>
+      <div class="actions"><button class="primary" data-do="pick"><i data-i="folderOpen"></i>打开文件<kbd>Ctrl O</kbd></button><button class="borderBtn" data-do="new"><i data-i="plus"></i>新建文件<kbd>Ctrl N</kbd></button></div>
+      <button class="subtle" data-do="folder"><i data-i="folderPlus"></i>添加已有文件夹到 Vault</button>
+    </section>
+  </section>
+  <section id="doc" hidden>
+    <div id="docBar">
+      <div id="crumb"></div><div class="spacer"></div>
+      <button id="tagDoc" data-do="tag"></button>
+      <div class="segments" id="modes"><button data-do="edit" title="编辑原文  Ctrl+E"><i data-i="pen"></i>编辑</button><button data-do="read" title="阅读排版  Ctrl+E"><i data-i="book"></i>阅读</button></div>
+      <button title="文件操作" data-do="docMore" data-i="more"></button>
+    </div>
+    <div id="formatbar"></div>
+    <div id="finder" hidden>
+      <label class="findbox"><i data-i="search"></i><input id="q" spellcheck="false" placeholder="查找当前文档" autocomplete="off"></label>
+      <span id="matches"></span>
+      <label class="scope"><select id="scope" title="查找范围"><option value="text">全部文本</option><option value="heading">仅标题 H1–6</option><option value="em">仅强调</option><optgroup label="按标题级别"><option value="h1">一级标题</option><option value="h2">二级标题</option><option value="h3">三级标题</option><option value="h4">四级标题</option><option value="h5">五级标题</option><option value="h6">六级标题</option></optgroup></select><i data-i="down"></i></label>
+      <button data-do="prev" title="上一个 ↑　上十个 Shift+↑ / PgUp" data-i="up"></button>
+      <button data-do="next" title="下一个 ↓　下十个 Shift+↓ / PgDn" data-i="down"></button>
+      <button data-do="endFind" title="关闭查找  Esc" data-i="x"></button>
+    </div>
+    <div id="alert" hidden></div>
+    <div id="panes"></div>
+    <footer><span id="saveState"></span><div class="spacer"></div><span id="pos"></span><span id="length"></span><span id="encoding"></span></footer>
+  </section>
+</main>
+</div>
+<div id="menu" hidden></div>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body></html>

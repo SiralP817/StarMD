@@ -1,0 +1,38 @@
+# StarMD
+
+Windows x64 本地 Markdown 阅读器和编辑器。打开任意位置的 `.md` 文件即可直接编辑。Vault 只维护文件索引，不移动原文，也不在正文中插入 UID。
+
+## 构建
+
+在 Windows 10/11 x64 上使用 .NET Framework 4.8 自带的 C# 编译器、PowerShell 7、Node.js 22 或更新版本和 npm。WebView2 SDK 的三项可分发组件随 `vendor` 目录提供，版本为 1.0.3650.58。运行应用需要 WebView2 Runtime。
+
+```powershell
+npm ci --ignore-scripts
+.\tests\run.ps1
+.\build.ps1
+```
+
+可分发文件为 `build\StarMD.exe`。图标、界面、许可文本和 WebView2 桥接组件均已嵌入。`build\ThirdPartyNotices.txt` 为随附的第三方许可说明。
+
+## 真实窗口回归
+
+```powershell
+.\build.ps1 -TestBuild
+$dir = New-Item -ItemType Directory -Path (Join-Path $PWD ('test-run\' + [guid]::NewGuid().ToString('N')))
+Start-Process -FilePath .\build\StarMD.Probe.exe -WindowStyle Hidden -WorkingDirectory $dir.FullName -ArgumentList ('"' + $dir.FullName + '"') -Wait
+Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
+.\build.ps1
+```
+
+测试程序在指定的空目录内生成样本、隔离索引、界面截图和日志。测试包含第二实例传入路径、窗口拆分和合并、字号测量、后台自动保存、阅读位置恢复与退出保存。最后一次发布构建会去除测试接口。
+
+## 源码结构
+
+- `native/Vault.cs` 管理文件 ID、UID、编码、移动识别、写入校验与本机索引。
+- `native/Exchange.cs` 管理 OneDrive 每设备索引。只有绝对路径和 SHA-256 同时吻合的记录才会合并。
+- `native/Shell.cs` 和 `native/Window.cs` 提供桌面窗口、系统打开方式、WebView2 通信和标签移动。
+- `ui/model.js` 处理 Markdown 结构、查找、格式和排序。`ui/editor.js` 实现 CodeMirror 6 编辑与 Markdown 阅读。`ui/app.js` 管理界面和标签状态。
+- `Icon.cs` 生成多分辨率黑白图标。`tests` 包含原生、前端和集成测试。
+
+发布版支持 `StarMD.exe "D:\path\file.md"`、`--register` 和 `--unregister`。注册仅写入当前用户的应用声明、.md 候选项和打开命令，不写入 Windows 的 UserChoice。
+

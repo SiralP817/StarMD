@@ -1,0 +1,141 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+namespace StarMD {
+    public static class Probe {
+        static string md,second;
+        static bool testStarted;
+        static System.Threading.Timer timeout;
+        public static void Run(string[] args) {
+            string root=Path.GetFullPath(args[0]); Directory.SetCurrentDirectory(root);
+            Program.data=Path.Combine(root,"device");Program.exchange=Path.Combine(root,"mirror");
+            var notes=Path.Combine(root,"测试笔记");Directory.CreateDirectory(notes);
+            md=Path.Combine(notes,"城市手记.md");second=Path.Combine(notes,"暮色与灯光.md");
+            if(args.Length==2 && args[1]=="--forward"){Program.Boot(new[]{second});return;}
+            if(Directory.GetFileSystemEntries(notes).Length!=0)throw new IOException("请选择空测试目录。");
+            string text="# 城市手记\n\n漫步在傍晚的街巷，记录光线、声音和晚风。\n\n## 一条沿河的路\n\n街道的尽头是一座**浅灰色的桥**，太阳在桥下的水面上晃动。\n\n### 傍晚的渡口\n\n> 有些地方，只有在放慢脚步时才看得见。\n\n#### 河岸边的树\n\n##### 灯光的颜色\n\n###### 夜色\n\n";
+            for(int i=0;i<24;i++)text+="第 "+(i+1)+" 段，*晚风*拂过河面。\n\n";
+            File.WriteAllText(md,text,new UTF8Encoding(false));File.WriteAllText(second,"# 暮色与灯光\n\n东京没有雨。",new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(notes,"同目录.txt"),"txt");
+            timeout=new System.Threading.Timer(_=>{File.AppendAllText("probe.log","timeout");Environment.Exit(7);},null,75000,-1);
+            Program.Boot(new string[0]);timeout.Dispose();
+            if(File.ReadAllText(second).StartsWith("退出保存"))Log("PASS close flush\r\nCOMPLETE");
+            else throw new Exception("exit save failed");
+        }
+        static void Log(string s) { File.AppendAllText("probe.log",s+"\r\n",Encoding.UTF8); }
+        static async Task<string> Js(Window w,string script) {
+            return await w.browser.CoreWebView2.ExecuteScriptAsync(script);
+        }
+        static async Task Check(Window w,string expr,string label,int count=45) {
+            for(int i=0;i<count;i++) {
+                if(await Js(w,"Boolean("+expr+")")=="true"){Log("PASS "+label);return;}
+                await Task.Delay(100);
+            }
+            throw new Exception(label+": "+await Js(w,"[document.body.innerText.slice(0,950), document.querySelector('#toast')?.textContent,window._failure]"));
+        }
+        static async Task Shot(Window w,string name) {
+            await Task.Delay(340);
+            using(var s=File.Create(name+".png"))await w.browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,s);
+        }
+        public static async void Ready(Window w) {
+            if(testStarted)return;
+            testStarted=true;
+            try {
+                Log("ready "+DateTime.Now);
+                Log("screen "+Screen.PrimaryScreen.WorkingArea+" viewport "+await Js(w,"[innerWidth,innerHeight,devicePixelRatio]"));
+                await Js(w,"window.onerror=(m,s,l,c,e)=>{window._failure=m+' | '+e?.stack};window.onunhandledrejection=e=>{window._failure=String(e.reason)+' | '+e.reason?.stack}");
+                await Check(w,"!!window.probe && !!probe.state","UI bootstrap");
+                var area=Screen.FromControl(w).WorkingArea;
+                var client=w.RectangleToScreen(w.ClientRectangle);
+                if(w.fullScreen || w.FormBorderStyle!=FormBorderStyle.Sizable || w.WindowState!=FormWindowState.Maximized)
+                    throw new Exception("expected maximized startup with native title bar: "+w.WindowState+" "+w.FormBorderStyle);
+                if(!area.Contains(client) || client.Top<=area.Top)throw new Exception("client overlaps taskbar or title bar: "+client);
+                Log("PASS maximized startup with native title bar, client "+client+" within "+area);
+                await Check(w,"document.querySelector('[data-do=windowClose]').hidden && document.querySelector('[data-do=minimize]').hidden","native window controls on startup");
+                await Shot(w,"welcome");
+                await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'F11',bubbles:true}))");
+                await Check(w,"!document.querySelector('[data-do=windowClose]').hidden","F11 enters fullscreen");
+                if(!w.fullScreen || w.FormBorderStyle!=FormBorderStyle.None || w.Bounds!=Screen.FromControl(w).Bounds)throw new Exception("fullscreen bounds "+w.Bounds);
+                await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+                await Check(w,"document.querySelector('[data-do=windowClose]').hidden","escape fullscreen");
+                if(w.fullScreen || w.FormBorderStyle!=FormBorderStyle.Sizable || w.WindowState!=FormWindowState.Maximized || w.RectangleToScreen(w.ClientRectangle)!=client)throw new Exception("expected restored maximized window");
+                Log("PASS Esc restores original maximized client area");
+                w.ReceiveArgs(new[]{md});
+                await Check(w,"probe.active && document.querySelectorAll('.hn.h6').length>0","real CodeMirror document");
+                await Shot(w,"edit");
+                string sizes="s=>[1,2,3,4,5,6].map(i=>parseFloat(getComputedStyle(document.querySelector(s+i)).fontSize))";
+                Log("editor sizes "+await Js(w,"("+sizes+")('.hn.h')"));
+                await Check(w,"("+sizes+")('.hn.h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six editor levels");
+                await Js(w,"probe.mode(true)");
+                await Check(w,"document.querySelector('.reader h6')","Markdown rendered");
+                Log("reader sizes "+await Js(w,"("+sizes+")('.reader h')"));
+                await Check(w,"("+sizes+")('.reader h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six reader levels");
+                await Shot(w,"reader");
+                await Js(w,"probe.find();document.querySelector('#q').value='晚风';document.querySelector('#scope').value='em';probe.runSearch();probe.step(10)");
+                await Check(w,"probe.active.hits.length===24 && probe.active.at===10","reader filtered search and +10");
+                await Shot(w,"find");
+                await Js(w,"document.querySelector('[data-do=endFind]').click();probe.mode(false);probe.find();document.querySelector('#q').value='晚风';document.querySelector('#scope').value='em';probe.runSearch();document.querySelector('#q').dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true}))");
+                await Check(w,"probe.active.hits.length===24&&probe.active.at===10","editor search keyboard");
+                await Js(w,"document.querySelector('[data-do=endFind]').click();probe.active.view.dispatch({selection:{anchor:2,head:6}});document.querySelector('#formatbar [data-do=bold]').click();probe.configure({interval:1000})");
+                await Check(w,"probe.active.text.startsWith('# **城市手记**') && !probe.active.dirty","format and autosave");
+                if(!File.ReadAllText(md).StartsWith("# **城市手记**"))throw new IOException("not on disk");
+                await Js(w,"document.querySelector('[data-do=files]').click()");
+                await Check(w,"document.querySelectorAll('#near button').length===2","same-folder .md only");
+                var child=new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath,"\""+Directory.GetCurrentDirectory()+"\" --forward");
+                child.WindowStyle=System.Diagnostics.ProcessWindowStyle.Hidden;
+                System.Diagnostics.Process.Start(child);
+                await Check(w,"probe.pages.length===2 && probe.active.text.includes('东京')","second launch forwarded into tabs",80);
+                await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'序言\\n\\n'}});probe.selectPage(probe.pages[0])");
+                await Check(w,"probe.pages.length===2 && !probe.pages[1].dirty","background autosave");
+                if(!File.ReadAllText(second).StartsWith("序言"))throw new IOException("background edit not on disk");
+                await Js(w,"document.querySelector('[data-do=history]').click()");
+                await Check(w,"document.querySelectorAll('.row[data-id]').length===2","history landing");
+                await Shot(w,"home");
+                await Js(w,"probe.prefs()");
+                await Check(w,"document.querySelector('#modal').open","settings");
+                await Shot(w,"settings");
+                await Js(w,"document.querySelector('#modal').close();probe.selectPage(probe.pages[0]);document.querySelector('[data-do=outline]').click();window.dispatchEvent(new Event('focus'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}))");
+                await Check(w,"document.body.classList.contains('fold')","F9 collapse");
+                await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}));probe.active.el.dispatchEvent(new MouseEvent('contextmenu',{clientX:400,clientY:120,bubbles:true}))");
+                await Check(w,"!document.querySelector('#menu').hidden && document.querySelector('#menu').innerText.includes('[**, **]')","context menu syntax");
+                await Shot(w,"menu");
+                await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));probe.configure({size:20,interval:5000})");
+                await Check(w,"getComputedStyle(document.querySelector('.hn.h3')).fontSize==='29.4px' && getComputedStyle(document.querySelector('.hn.h6')).fontSize==='21.6px'","font scaling and 5000ms setting");
+                await Js(w,"probe.mode(true)");
+                await Task.Delay(300);
+                await Js(w,"probe.active.reader.scrollTop=450");
+                await Task.Delay(360);
+                await Js(w,"probe.closePage(probe.active)");
+                await Check(w,"probe.pages.length===1","close single tab");
+                w.ReceiveArgs(new[]{md});
+                await Check(w,"probe.pages.length===2 && probe.active.reading && Math.abs(probe.active.reader.scrollTop-450)<3","reopen and restore reading position");
+                await Js(w,"probe.selectPage(probe.pages[0]);probe.mode(false)");
+                await Js(w,"probe.transfer(probe.pages[0])");
+                for(int i=0;i<100&&Hub.Windows.Count<2;i++)await Task.Delay(100);
+                var other=Hub.Windows.Last();
+                if(other==w)throw new Exception("no second window");
+                for(int i=0;i<80&&!other.ready;i++)await Task.Delay(100);
+                await Check(other,"probe.active && probe.active.text.startsWith('序言')","separate WebView2 window");
+                if(other.fullScreen || other.Bounds.Width>=Screen.FromControl(other).Bounds.Width)throw new Exception("standalone should not fill screen");
+                Log("PASS detached window is resizable "+other.Bounds);
+                await Js(other,"probe.transfer(probe.active,"+Json.Encode(w.wid)+")");
+                await Check(w,"probe.pages.length===2","reattach tab");
+                await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'退出保存\\n'}})");
+                w.Close();
+                return;
+            }catch(Exception e) {
+                Log(e.ToString());
+                Environment.ExitCode=3;
+            }
+            if(Environment.ExitCode!=0){
+                foreach(var win in Hub.Windows.ToArray()) {win.canClose=true;win.Close();}
+                Application.ExitThread();
+            }
+        }
+    }
+}

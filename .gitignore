@@ -1,0 +1,14 @@
+/node_modules/
+/build/
+/test-run/
+*.log
+*.user
+.env
+.env.*
+.vs/
+.vscode/
+**/vault.json
+**/Vault同步/
+**/WebView2/
+Thumbs.db
+Desktop.ini
