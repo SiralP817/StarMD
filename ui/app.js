@@ -52,6 +52,10 @@ function applySettings(p) {
     saveTimer=setInterval(()=>{for(const page of pages)if(page.dirty&&!page.error&&!page.view.composing)safely(()=>save(page))},p.interval)
   }
   if(prev && (prev.font!==p.font||prev.size!==p.size||prev.side!==p.side))for(const page of pages)page.view.requestMeasure()
+  if(prev&&prev.syncFolds!==p.syncFolds) {
+    for(const page of pages)page.folds.independent=new Set(page.folds.body.keys())
+    if(active&&side==='outline')renderSide()
+  }
 }
 async function configure(changes) {
   const p={...settings,...changes}
@@ -154,6 +158,20 @@ function sideItem(type,label,ic,count,value='') {
   const on=filterKind===type&&filterValue===value
   return `<div class="sideRow ${on?'active':''}" data-filter="${type}" data-value="${esc(value)}" title="${esc(value||label)}">${icon(ic)}<span class="ell">${esc(label)}</span>${type==='root'?`<button class="tiny" title="停止索引此文件夹，保留文件和历史" data-do="unroot">${icon('unroot')}</button>`:`<small>${count}</small>`}</div>`
 }
+function outlineRows(page) {
+  const {headings,outline}=page.folds
+  let hiddenUntil=-1,html=''
+  for(const [i,h] of headings.entries()) {
+    if(h.start<hiddenUntil)continue
+    const closed=outline.has(h.end),label=esc(h.title)
+    if(closed)hiddenUntil=h.until
+    const canFold=h.hasChildren||settings.syncFolds&&h.until>h.end
+    const action=closed?'展开':'折叠'
+    const arrow=canFold?`<button class="foldButton" data-branch="${i}" aria-expanded="${!closed}" aria-label="${action} ${label}" title="${action}${settings.syncFolds?'本节':'子目录'}">${icon('right')}</button>`:'<span class="branchSpace"></span>'
+    html+=`<div class="sideRow out d${h.level}" style="padding-left:${2+(h.level-1)*10}px">${arrow}<button class="headLink" data-head="${i}" title="${label}"><span class="lev">H${h.level}</span><span class="ell">${label}</span></button></div>`
+  }
+  return html||'<div class="hint">添加一级至六级标题后，可在这里跳转。</div>'
+}
 function renderSide() {
   const epoch=++sideEpoch
   const el=$('#sideContent')
@@ -173,7 +191,7 @@ function renderSide() {
     el.innerHTML=`<div class="hint">打开一篇笔记后，在这里查看${side==='outline'?'标题目录':'同文件夹下的 Markdown 文件'}。</div><button class="sideRow" data-do="pick">${icon('folderOpen')}打开文件</button>`
   } else if(side==='outline') {
     const h=active.structure.headings
-    el.innerHTML=`<div class="sideTitle">文档目录　${h.length}</div>`+(!h.length?'<div class="hint">添加一级至六级标题后，可在这里跳转。</div>':h.map((item,i)=>`<button class="sideRow out d${item.level}" style="padding-left:${8+(item.level-1)*10}px" data-head="${i}" title="${esc(item.title)}"><span class="lev">H${item.level}</span><span class="ell">${esc(item.title)}</span></button>`).join(''))
+    el.innerHTML=`<div class="sideTitle">文档目录　${h.length}</div>`+outlineRows(active)
     markHeading()
   } else {
     const p=active,dir=parent(p.note.path),prev=$('#siblings')?.value||''
@@ -192,12 +210,14 @@ function markHeading() {
   let idx=-1
   if(p.reading) {
     const y=p.reader.getBoundingClientRect().top+85
-    for(const el of p.article.querySelectorAll('[data-idx]'))if(el.getBoundingClientRect().top<=y)idx=+el.dataset.idx
+    for(const el of p.article.querySelectorAll('[data-idx]'))if(el.getClientRects().length&&el.getBoundingClientRect().top<=y)idx=+el.dataset.idx
   } else {
     const anchor=p.sel.head
     idx=p.structure.headings.findLastIndex(h=>h.start<=anchor)
   }
-  const old=$('.out.active'),next=$(`[data-head="${idx}"]`)
+  let next
+  while(idx>=0&&!(next=$(`[data-head="${idx}"]`)?.closest('.out')))idx=p.structure.headings[idx]?.parent??-1
+  const old=$('.out.active')
   if(next!==old){old?.classList.remove('active');next?.classList.add('active')}
 }
 
@@ -207,9 +227,16 @@ function remember(p) {
   send('position',p.position())
 }
 const events={
+  get syncFolds(){return !!settings.syncFolds},
+  foldsChanged(p) {
+    if(p!==active)return
+    if(side==='outline')renderSide()
+    this.moved(p)
+  },
   edited(p) {
     status(p)
     clearTimeout(p.editTimer);p.editTimer=setTimeout(()=>{
+      p.folds.refresh()
       if(p===active) {
         if(side==='outline')renderSide()
         if(!$('#finder').hidden)runSearch(false,true)
@@ -445,6 +472,7 @@ async function prefs() {
    <label class="setting">全局字体<select id="font">${[...new Set([p.font,...fonts])].map(f=>`<option ${p.font===f?'selected':''}>${esc(f)}</option>`).join('')}</select></label>
    <label class="setting">正文字号（px）<input type="number" min="12" max="36" id="size" value="${p.size}" required></label>
    <label class="setting">自动保存间隔（1000–5000 ms）<input type="number" min="1000" max="5000" id="interval" value="${p.interval}" required></label>
+   <label class="setting foldSetting"><span>同步目录与正文的标题折叠<small>开启时以正文为准，之后两边一起展开或折叠。</small></span><input type="checkbox" id="syncFolds" ${p.syncFolds?'checked':''}></label>
    <h3>界面颜色</h3><div class="colors">${colorFields.map(([k,label])=>`<label class="setting"><input type="color" id="color-${k}" value="${p[k]}">${label}</label>`).join('')}<button class="borderBtn" type="button" id="resetColor">恢复默认</button></div>
    <h3>Windows 打开方式</h3>
    <div class="setting"><button class="borderBtn" type="button" id="register"></button><button class="borderBtn" type="button" id="defaultApp">选择默认应用 ${icon('show')}</button></div>
@@ -494,7 +522,7 @@ async function prefs() {
   form.onsubmit=async e=>{
     e.preventDefault()
     if(submit.disabled||saving)return
-    const next={font:$('#font').value,size:+$('#size').value,interval:+$('#interval').value}
+    const next={font:$('#font').value,size:+$('#size').value,interval:+$('#interval').value,syncFolds:$('#syncFolds').checked}
     for(const [k] of colorFields)next[k]=$('#color-'+k).value
     if(next.foreground===next.background){syncView('背景与文字不能使用同一种颜色。');hint.scrollIntoView({block:'nearest'});return}
     saving=true;syncView('正在保存…')
@@ -576,6 +604,7 @@ document.addEventListener('click',e=>safely(async()=>{
     if(fn)await fn();return
   }
   if(target.dataset.do)return action(target.dataset.do,target,e)
+  if(target.dataset.branch!==undefined)return active.folds.toggle(+target.dataset.branch,true)
   if(target.dataset.head!==undefined)return active.jumpHeading(+target.dataset.head)
   if(target.dataset.filter)return switchFilter(target.dataset.filter,target.dataset.value)
   if(target.dataset.path)return open({path:target.dataset.path})

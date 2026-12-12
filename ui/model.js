@@ -1,11 +1,22 @@
 import {parser,GFM} from '@lezer/markdown'
 const md=parser.configure(GFM)
+const headingType=/^(ATX|Setext)Heading([1-6])$/
+// A section ends at the next peer, higher heading, or enclosing block boundary.
+function sectionEnd(heading,level) {
+  let last=heading
+  for(let n=heading.nextSibling;n;n=n.nextSibling) {
+    const match=headingType.exec(n.name)
+    if(match&&+match[2]<=level)break
+    last=n
+  }
+  return last.to
+}
 export const emptyAnchor=/<a[ \t]+id[ \t]*=[ \t]*(["'])([^\s"'<>]+)\1[ \t]*>[ \t]*<\/a[ \t]*>/gi
 export function structure(text) {
   const headings=[], emphasis=[]
   md.parse(text).iterate({enter(node) {
     const {from,to,name}=node
-    const match=/^(ATX|Setext)Heading([1-6])$/.exec(name)
+    const match=headingType.exec(name)
     if(match) {
       let a=from,b=to
       for(let n=node.node.firstChild;n;n=n.nextSibling) if(n.name==='HeaderMark'){
@@ -16,13 +27,21 @@ export function structure(text) {
       while(b>a && /\s/.test(text[b-1]))b--
       const label=text.slice(a,b).replace(emptyAnchor,(tag,quote,id,index)=>
         node.node.resolve(a+index,1).name==='HTMLTag'?'':tag)
-      headings.push({from:a,to:b,start:from,level:+match[2],title:label.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'})
+      const level=+match[2],until=sectionEnd(node.node,level)
+      headings.push({from:a,to:b,start:from,end:to,until,level,title:label.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'})
     }
     if(name==='Emphasis' || name==='StrongEmphasis') {
       const m=name==='Emphasis'?1:2
       emphasis.push({from:from+m,to:to-m})
     }
   }})
+  const ancestors=[]
+  for(const [i,h] of headings.entries()) {
+    while(ancestors.length&&headings[ancestors.at(-1)].until<=h.start)ancestors.pop()
+    h.parent=ancestors.at(-1)??-1
+    h.hasChildren=i+1<headings.length&&headings[i+1].start<h.until
+    ancestors.push(i)
+  }
   return {headings,emphasis}
 }
 export function literal(q) {return new RegExp(q.replace(/[.*+?^$()|[\]\\]/g,'\\$&'),'giu')}

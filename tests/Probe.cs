@@ -53,6 +53,55 @@ namespace StarMD {
             var xy=Json.Decode<double[]>(await Js(w,"(()=>{const r=probe.active.view.coordsAtPos("+pos+");return [r.left,(r.top+r.bottom)/2]})()"));
             await Input(w,"dispatchMouseEvent",new {type,x=xy[0],y=xy[1],button="left",buttons=type=="mouseReleased"?0:1,clickCount=type=="mouseMoved"?0:1});
         }
+        static async Task ClickFold(Window w,string button) {
+            var xy=Json.Decode<double[]>(await Js(w,"(()=>{const r="+button+".getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2]})()"));
+            foreach(var type in new[]{"mousePressed","mouseReleased"})
+                await Input(w,"dispatchMouseEvent",new {type,x=xy[0],y=xy[1],button="left",buttons=type=="mouseReleased"?0:1,clickCount=1});
+        }
+        static async Task CheckFolds(Window w) {
+            await Js(w,"window.beforeFolds=probe.active.text;window.part=(selector,i)=>document.querySelector(selector+'=\"'+i+'\"]');window.branch=i=>part('[data-branch',i);window.section=i=>part(probe.active.reading?'.reader [data-section':'.cm-content [data-section',i);window.isFolded=b=>b?.getAttribute('aria-expanded')==='false'");
+            await Check(w,"!probe.state.settings.syncFolds && branch(0) && !branch(5) && section(5)","independent folding by default, six heading levels");
+            await ClickFold(w,"branch(1)");
+            await Check(w,"isFolded(branch(1)) && document.querySelectorAll('.out').length===2 && section(5) && !probe.active.folds.body.size","fold only outline descendants");
+            await ClickFold(w,"section(2)");
+            await Check(w,"isFolded(section(2)) && !section(3) && isFolded(branch(1)) && document.querySelector('.sectionMore')","editor folds independently");
+            await Js(w,"branch(1).click()");
+            await Check(w,"branch(4) && !isFolded(branch(2)) && isFolded(section(2))","outline can expand while text stays folded");
+            await Shot(w,"fold-editor");
+            await Js(w,"probe.mode(true)");
+            await Check(w,"isFolded(section(2)) && !probe.active.article.innerText.includes('夜色') && probe.active.article.innerText.includes('傍晚的渡口')","reader keeps editor fold and parent heading");
+            await Js(w,"probe.prefs()");
+            await Check(w,"document.querySelector('#modal').open && !document.querySelector('#syncFolds').checked","fold setting initially off");
+            await Js(w,"document.querySelector('#syncFolds').click();document.querySelector('#modal [type=submit]').click()");
+            await Check(w,"!document.querySelector('#modal').open && probe.state.settings.syncFolds && isFolded(branch(2)) && document.querySelectorAll('.out').length===3","enabling sync follows current body folds");
+            await Js(w,"branch(1).click()");
+            await Check(w,"isFolded(section(1)) && !probe.active.article.innerText.includes('傍晚的渡口') && !branch(2)","outline collapses reader when linked");
+            await ClickFold(w,"section(1)");
+            await Check(w,"!isFolded(branch(1)) && isFolded(branch(2)) && !branch(3) && probe.active.article.innerText.includes('傍晚的渡口') && !probe.active.article.innerText.includes('夜色')","reader expands outline and preserves nested fold");
+            await Shot(w,"fold-reader");
+            await Js(w,"probe.active.search('晚风','em')");
+            await Check(w,"probe.active.hits.length===24 && branch(5) && !isFolded(branch(2)) && probe.active.article.innerText.includes('夜色')","reader search reveals a folded match");
+            await Js(w,"probe.active.search('','text');probe.mode(false)");
+            await Task.Delay(250);
+            await Js(w,"branch(0).click()");
+            await Check(w,"isFolded(section(0)) && !section(1) && !branch(1)","synced outline folds editor");
+            await Js(w,"document.querySelector('.sectionMore').click()");
+            await Check(w,"section(5) && !isFolded(branch(0)) && branch(5)","editor placeholder expands linked outline");
+            await Js(w,"section(1).click()");
+            await Check(w,"isFolded(branch(1)) && !branch(2)","editor collapses linked outline");
+            await Js(w,"probe.active.search('河岸边的树','heading')");
+            await Check(w,"probe.active.hits.length===1 && !isFolded(branch(1)) && section(3)","editor finds a hidden heading");
+            await Js(w,"probe.active.search('','text');probe.prefs()");
+            await Check(w,"document.querySelector('#modal').open && document.querySelector('#syncFolds').checked","global fold setting retained");
+            await Js(w,"document.querySelector('#syncFolds').click();document.querySelector('#modal [type=submit]').click()");
+            await Check(w,"!document.querySelector('#modal').open && !probe.state.settings.syncFolds && !branch(5)","unlink folds immediately");
+            await Js(w,"section(1).click();part('[data-head',3).click()");
+            await Check(w,"probe.active.sel.head===probe.active.structure.headings[3].start && section(3) && !isFolded(branch(1))","jump to a hidden heading from independent outline");
+            await Check(w,"!probe.active.dirty && probe.active.text===beforeFolds && !window._failure","folding does not edit or dirty Markdown");
+            if(File.ReadAllText(md)!=Json.Decode<string>(await Js(w,"beforeFolds")))throw new IOException("folding changed file");
+            await Js(w,"probe.active.jumpHeading(0);probe.active.scroller.scrollTop=0");
+            await Task.Delay(200);
+        }
         static async Task CheckEditing(Window w) {
             await Js(w,"window.originalNote=probe.active.text;probe.active.focus();probe.active.view.dispatch({selection:{anchor:6}})");
             await TypeText(w,"“");
@@ -102,9 +151,21 @@ namespace StarMD {
             await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'[跳到看板](#board)\\n\\n'+originalNote+'<a id=\"board\"></a>\\n\\n## 看板\\n\\n'},selection:{anchor:0}});probe.mode(true)");
             await Check(w,"probe.active.article.querySelector('[data-md-anchor=board]') && !probe.active.article.innerText.includes('<a id=')","named anchor hidden in reading mode");
             await Task.Delay(160);
+            await Js(w,"section(0).click()");
+            await Check(w,"!probe.active.article.querySelector('[data-md-anchor=board]').getClientRects().length","anchor initially inside folded content");
             await Js(w,"probe.active.article.querySelector('a[href=\"#board\"]').click()");
             await Check(w,"Math.abs(probe.active.article.querySelector('[data-md-anchor=board]').getBoundingClientRect().top-probe.active.reader.getBoundingClientRect().top)<60","jump to named anchor");
-            await Js(w,"probe.active.reader.scrollTop=0;probe.mode(false);probe.active.view.dispatch({changes:{from:0,to:probe.active.text.length,insert:originalNote},selection:{anchor:0}})");
+            await Js(w,"probe.active.reader.scrollTop=0;probe.mode(false);probe.active.view.dispatch({changes:{from:0,to:probe.active.text.length,insert:'# 同名\\n甲\\n\\n## 子标题\\n乙\\n\\n# 同名\\n丙\\n\\n# 空节'},selection:{anchor:0}})");
+            await Task.Delay(300);
+            await Js(w,"section(0).click()");
+            await Check(w,"isFolded(section(0)) && !section(1) && section(2) && !section(3) && probe.active.view.contentDOM.innerText.includes('丙')","fold stops at same-level headings even with duplicate titles");
+            await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'前言\\n\\n'},selection:{anchor:1}})");
+            await Task.Delay(300);
+            await Check(w,"isFolded(section(0)) && !section(1) && section(2) && probe.active.text.includes('乙')","an edit before the fold preserves hidden content and position");
+            await Js(w,"probe.active.view.dispatch({changes:{from:4,to:6},selection:{anchor:4}})");
+            await Task.Delay(300);
+            await Check(w,"!probe.active.folds.body.size && probe.active.view.contentDOM.innerText.includes('乙')","removing a heading never strands hidden text");
+            await Js(w,"probe.active.view.dispatch({changes:{from:0,to:probe.active.text.length,insert:originalNote},selection:{anchor:0}})");
             await Check(w,"probe.active.text===originalNote && !window._failure","editing fixture restored");
         }
         public static async void Ready(Window w) {
@@ -136,6 +197,7 @@ namespace StarMD {
                 string sizes="s=>[1,2,3,4,5,6].map(i=>parseFloat(getComputedStyle(document.querySelector(s+i)).fontSize))";
                 Log("editor sizes "+await Js(w,"("+sizes+")('.hn.h')"));
                 await Check(w,"("+sizes+")('.hn.h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six editor levels");
+                await CheckFolds(w);
                 await CheckEditing(w);
                 await Js(w,"probe.mode(true)");
                 await Check(w,"document.querySelector('.reader h6')","Markdown rendered");

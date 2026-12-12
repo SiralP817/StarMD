@@ -133,7 +133,7 @@ namespace StarMD {
         public string font="Microsoft YaHei UI", background="#181818", foreground="#ffffff", accent="#e5bd78", blue="#85b6f8", gray="#a3a3a3";
         public int size=17, interval=2000, width=248;
         public string sort="recent";
-        public bool side=true;
+        public bool side=true, syncFolds=false;
     }
     public class Shared {
         public string uid="", path="", hash="", category="";

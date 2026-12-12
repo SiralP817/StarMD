@@ -11,6 +11,23 @@ test('标题 1 到 6 和 Setext，排除围栏代码',()=>{
  assert.equal(matches(s,'星页','heading',ast).length,7)
  assert.equal(matches(s,'星页','h2',ast).length,2)
 })
+test('折叠按标题层级分段，同级、上级、代码围栏和跳级标题边界正确',()=>{
+ const text='# 甲\n正文\n\n### 同名\n\n```md\n# 代码\n```\n\n###### 末级\n下属段落\n\n### 同名\n下一节\n\n# 乙\n'
+ const h=structure(text).headings
+ assert.deepEqual(h.map(x=>x.parent),[-1,0,1,0,-1])
+ assert.deepEqual(h.map(x=>x.hasChildren),[true,true,false,false,false])
+ assert.equal(text.slice(h[1].end,h[1].until),'\n\n```md\n# 代码\n```\n\n###### 末级\n下属段落')
+ assert.equal(text.slice(h[2].end,h[2].until),'\n下属段落')
+ assert.equal(h[0].until,h[3].until)
+ assert.equal(h[4].until,h[4].end)
+})
+test('下划线标题保留标题行，引用内的折叠不会越出引用',()=>{
+ const text='章节\n===\n\n> ## 书摘\n> 引用正文\n\n外部段落\n\n## 结尾\n'
+ const h=structure(text).headings
+ assert.equal(text.slice(0,h[0].end),'章节\n===')
+ assert.equal(text.slice(h[1].end,h[1].until),'\n> 引用正文')
+ assert.equal(h[2].parent,0)
+})
 test('嵌套强调去重，排除普通文本及代码',()=>assert.equal(matches(s,'星页','em',ast).length,3))
 test('文本检索不把特殊字符视为正则表达式',()=>{assert.equal(matches(s,'**','text',ast).length,6);assert.equal(matches(s,'星页','text',ast).length,13)})
 test('单步循环与十步边界',()=>assert.deepEqual([step(0,-1,4),step(4,10,16),step(14,10,16),step(3,-10,16),step(4,1,5),step(0,10,0)],[3,14,15,0,0,-1]))

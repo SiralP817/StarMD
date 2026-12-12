@@ -24,7 +24,7 @@ Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
 .\build.ps1
 ```
 
-测试程序在指定的空目录内生成样本、隔离索引、界面截图和日志。测试包含中文输入法提交、符号配对、鼠标拖动选区、锚点跳转、第二实例传入路径、窗口拆分和合并、字号测量、后台自动保存、阅读位置恢复与退出保存。最后一次发布构建会去除测试接口。
+测试程序在指定的空目录内生成样本、隔离索引、界面截图和日志。测试包含目录与正文的独立折叠和双向同步、跨模式展开、中文输入法提交、符号配对、鼠标拖动选区、锚点跳转、第二实例传入路径、窗口拆分和合并、字号测量、后台自动保存、阅读位置恢复与退出保存。最后一次发布构建会去除测试接口。
 
 ## 源码结构
 
@@ -32,6 +32,7 @@ Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
 - `native/SyncFolders.cs` 负责查找 `StarMDSync` 和保存本机目录选择。`native/Exchange.cs` 负责每台设备的索引，只有笔记绝对路径和 SHA-256 同时吻合的记录才会合并。
 - `native/Shell.cs` 和 `native/Window.cs` 提供桌面窗口、系统打开方式、WebView2 通信和标签移动。
 - `ui/model.js` 处理 Markdown 结构、查找、格式和排序。`ui/editor.js` 实现 CodeMirror 6 编辑与 Markdown 阅读。`ui/editing.js` 处理中文符号配对和文字拖动。`ui/app.js` 管理界面和标签状态。
+- `ui/folding.js` 处理标题折叠、目录同步和跳转到折叠内容时的自动展开。
 - `Icon.cs` 生成多分辨率黑白图标。`tests` 包含原生、前端和集成测试。
 
 发布版支持 `StarMD.exe "D:\path\file.md"`、`--register` 和 `--unregister`。注册仅写入当前用户的应用声明、.md 候选项和打开命令，不写入 Windows 的 UserChoice。

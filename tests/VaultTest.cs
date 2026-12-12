@@ -17,6 +17,9 @@ class VaultTest {
         exchange.Run(true);
         first.Flush();
         Check(first.sync==null && !File.Exists(Path.Combine(data,"sync.json")),"fresh install stays local");
+        Check(!first.db.settings.syncFolds && !Json.Decode<Settings>("{\"size\":17}").syncFolds,"fresh and legacy settings keep outline independent");
+        first.db.settings.syncFolds=true;first.Touch(false);first.Flush();
+        Check(new Vault(data).db.settings.syncFolds,"linked heading folds preference survives restart");
         var cancel=System.Threading.CancellationToken.None;
         var created=SyncFolders.Search(share,cancel);
         string dir=Path.Combine(share,"StarMDSync");

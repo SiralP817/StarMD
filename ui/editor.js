@@ -7,6 +7,7 @@ import {markdown,markdownLanguage} from '@codemirror/lang-markdown'
 import MarkdownIt from 'markdown-it'
 import {matches,literal,structure,transform,step,esc,emptyAnchor} from './model.js'
 import {chinesePairs,moveSelection} from './editing.js'
+import {headingFolding,HeadingFolds} from './folding.js'
 
 const markHits=StateEffect.define()
 const finder=StateField.define({
@@ -101,14 +102,16 @@ export class Page {
     const state=EditorState.create({doc:data.text,selection:{anchor:Math.min(data.text.length,Math.max(0,this.note.cursor))},extensions:[
       history(),markdown({base:markdownLanguage}),syntaxHighlighting(syntax),chinesePairs,moveSelection,
       keymap.of([...defaultKeymap,...historyKeymap,indentWithTab]),
-      placeholder('开始写作…'),EditorView.lineWrapping,finder,
+      placeholder('开始写作…'),EditorView.lineWrapping,finder,headingFolding,
       EditorView.contentAttributes.of({spellcheck:'false','aria-label':'Markdown 正文'}),
       EditorView.updateListener.of(u=>{
         if(u.docChanged) {this.version++;this.tree=null;this.events.edited(this)}
+        this.folds?.update(u)
         if(u.docChanged||u.selectionSet)this.events.moved(this)
       })
     ]})
     this.view=new EditorView({state,parent:this.el.firstChild})
+    this.folds=new HeadingFolds(this)
     for(const el of [this.reader,this.view.scrollDOM])el.addEventListener('scroll',()=>this.events.moved(this),{passive:true})
     this.reader.addEventListener('click',e=>{
       const a=e.target.closest('a');if(!a)return
@@ -149,8 +152,14 @@ export class Page {
     this.reading=reading
     this.reader.hidden=!reading
     this.el.firstChild.hidden=reading
-    if(reading)this.article.innerHTML=render(this.text,this.uid)
-    else {this.view.requestMeasure();this.article.textContent=''}
+    if(reading) {
+      this.article.innerHTML=render(this.text,this.uid)
+      this.folds.mountReader()
+    } else {
+      this.folds.unmountReader()
+      this.view.requestMeasure()
+      this.article.textContent=''
+    }
     if(!init) {
       this.restore=null
       requestAnimationFrame(()=>{
@@ -164,6 +173,7 @@ export class Page {
   jumpHeading(i) {
     const h=this.structure.headings[i]
     if(!h)return
+    this.folds.reveal(h.start)
     if(this.reading) this.article.querySelector('[data-idx="'+i+'"]')?.scrollIntoView({block:'start'})
     else this.view.dispatch({selection:{anchor:h.start},effects:EditorView.scrollIntoView(h.start,{y:'start',yMargin:30})})
     this.focus()
@@ -171,6 +181,7 @@ export class Page {
   jumpFragment(fragment) {
     const anchor=Array.from(this.article.querySelectorAll('[data-md-anchor]')).find(el=>el.dataset.mdAnchor===fragment)
     if(anchor) {
+      this.folds.reveal(anchor)
       anchor.scrollIntoView({block:'start'})
       this.focus()
       return
@@ -201,6 +212,7 @@ export class Page {
   next(d){this.at=step(this.at,d,this.hits.length);this.paint(true)}
   paint(scroll) {
     const current=this.hits[this.at]
+    if(scroll&&current)this.folds.reveal(this.reading?current.startContainer:current.from)
     CSS.highlights.clear()
     if(this.reading) {
       const all=new Highlight()
