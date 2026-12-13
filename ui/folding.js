@@ -125,6 +125,7 @@ export class HeadingFolds {
       for(const [from,to] of this.body)if(from<target&&target<=to)effects.push(unfoldEffect.of({from,to}))
     } else {
       for(let el=target;el&&el!==this.page.article;el=el.parentElement) {
+        if(el.tagName==='DETAILS'&&el.classList.contains('callout'))el.open=true
         for(const from of this.blocks?.get(el)||[]) {
           if(this.body.has(from))effects.push(unfoldEffect.of({from,to:this.body.get(from)}))
         }

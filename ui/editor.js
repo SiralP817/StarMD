@@ -8,8 +8,32 @@ import MarkdownIt from 'markdown-it'
 import {matches,literal,structure,transform,step,esc,emptyAnchor} from './model.js'
 import {chinesePairs,moveSelection} from './editing.js'
 import {headingFolding,HeadingFolds} from './folding.js'
+import {readerSyntax} from './reader-syntax.js'
+import {icons} from './icons.js'
 
 const markHits=StateEffect.define()
+const markNotes=StateEffect.define()
+const noteStyles=StateField.define({
+  create:()=>Decoration.none,
+  update(set,tr) {
+    for(const e of tr.effects)if(e.is(markNotes))return e.value
+    return set.map(tr.changes)
+  },
+  provide:f=>EditorView.decorations.from(f)
+})
+function noteDecorations(doc,styles) {
+  const ranges=[]
+  for(const {from,to,kind} of styles) {
+    if(kind==='callout'||kind==='mathBlock') {
+      const first=doc.lineAt(from).number,last=doc.lineAt(to).number
+      for(let n=first;n<=last;n++) {
+        const cls='md-'+kind+(n===first?' note-first':'')+(n===last?' note-last':'')
+        ranges.push(Decoration.line({class:cls}).range(doc.line(n).from))
+      }
+    } else if(to>from)ranges.push(Decoration.mark({class:'md-'+kind}).range(from,to))
+  }
+  return Decoration.set(ranges,true)
+}
 const finder=StateField.define({
   create(){return Decoration.none},
   update(value,tr){
@@ -25,7 +49,7 @@ const syntax=HighlightStyle.define([
   {tag:t.strikethrough,class:'md-del'},{tag:[t.url,t.link],class:'md-url'},
   {tag:t.monospace,class:'md-code'},{tag:t.quote,class:'md-quote'}
 ])
-const md=new MarkdownIt({html:false,breaks:false,linkify:true,typographer:false})
+const md=new MarkdownIt({html:false,breaks:false,linkify:true,typographer:false}).use(readerSyntax)
 // Recognise only empty anchor tags. Never give note HTML an id in the application DOM.
 const anchorAt=new RegExp(emptyAnchor.source,'iy')
 md.inline.ruler.before('html_inline','md_anchor',(state,silent)=>{
@@ -44,7 +68,9 @@ md.renderer.rules.image=(tokens,i,opts,env)=>{
   if(/^(?:[a-z]+:|[\\/])/i.test(src))return '〔'+alt+'〕'
   let p
   try {p=encodeURIComponent(decodeURIComponent(src))}catch{return alt}
-  return `<img src="/img/${env.uid}/${p}" alt="${alt}" loading="lazy">`
+  const {width,height}=token.meta||{}
+  const dimensions=(width?' width="'+width+'"':'')+(height?' height="'+height+'" style="aspect-ratio:'+width+'/'+height+'"':'')
+  return `<span class="imageBox"><img src="/img/${env.uid}/${p}" alt="${alt}"${dimensions} loading="lazy"></span>`
 }
 const inline=md.renderer.rules.text
 md.renderer.rules.text=(tokens,i,o,e,r)=>{
@@ -64,7 +90,8 @@ function readerMatches(root,q,scope) {
   const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
   const groups=new Map()
   for(let node=walk.nextNode();node;node=walk.nextNode()) {
-    const container=node.parentElement.closest(sel||'p,li,th,td,h1,h2,h3,h4,h5,h6,pre,blockquote') 
+    if(node.parentElement.closest('.katex-mathml'))continue
+    const container=node.parentElement.closest(sel||'p,li,th,td,h1,h2,h3,h4,h5,h6,pre,blockquote,.callout-title,.math-display,.math-source')
     if(!container)continue
     if(!groups.has(container))groups.set(container,{text:'',nodes:[]})
     const g=groups.get(container);g.nodes.push({node,start:g.text.length});g.text+=node.data
@@ -102,7 +129,7 @@ export class Page {
     const state=EditorState.create({doc:data.text,selection:{anchor:Math.min(data.text.length,Math.max(0,this.note.cursor))},extensions:[
       history(),markdown({base:markdownLanguage}),syntaxHighlighting(syntax),chinesePairs,moveSelection,
       keymap.of([...defaultKeymap,...historyKeymap,indentWithTab]),
-      placeholder('开始写作…'),EditorView.lineWrapping,finder,headingFolding,
+      placeholder('开始写作…'),EditorView.lineWrapping,finder,headingFolding,noteStyles,
       EditorView.contentAttributes.of({spellcheck:'false','aria-label':'Markdown 正文'}),
       EditorView.updateListener.of(u=>{
         if(u.docChanged) {this.version++;this.tree=null;this.events.edited(this)}
@@ -112,10 +139,11 @@ export class Page {
     ]})
     this.view=new EditorView({state,parent:this.el.firstChild})
     this.folds=new HeadingFolds(this)
+    this.refreshStyles()
     for(const el of [this.reader,this.view.scrollDOM])el.addEventListener('scroll',()=>this.events.moved(this),{passive:true})
     this.reader.addEventListener('click',e=>{
       const a=e.target.closest('a');if(!a)return
-      e.preventDefault();this.events.link(this,a.getAttribute('href'))
+      e.preventDefault();this.events.link(this,a.getAttribute('href'),a.hasAttribute('data-wiki'))
     })
     this.el.addEventListener('contextmenu',e=>{e.preventDefault();this.events.context(this,e)})
     this.setMode(this.reading,true)
@@ -123,6 +151,11 @@ export class Page {
   }
   get text(){return this.view.state.doc.toString()}
   get structure(){return this.tree??=structure(this.text)}
+  refreshStyles() {
+    const {styles}=this.structure
+    if(styles.length||this.view.state.field(noteStyles).size)
+      this.view.dispatch({effects:markNotes.of(noteDecorations(this.view.state.doc,styles))})
+  }
   get dirty(){return this.version!==this.saved}
   get scroller(){return this.reading?this.reader:this.view.scrollDOM}
   get selection(){return this.reading?window.getSelection()?.toString()||'':this.view.state.sliceDoc(this.sel.from,this.sel.to)}
@@ -154,6 +187,7 @@ export class Page {
     this.el.firstChild.hidden=reading
     if(reading) {
       this.article.innerHTML=render(this.text,this.uid)
+      icons(this.article)
       this.folds.mountReader()
     } else {
       this.folds.unmountReader()
@@ -174,8 +208,11 @@ export class Page {
     const h=this.structure.headings[i]
     if(!h)return
     this.folds.reveal(h.start)
-    if(this.reading) this.article.querySelector('[data-idx="'+i+'"]')?.scrollIntoView({block:'start'})
-    else this.view.dispatch({selection:{anchor:h.start},effects:EditorView.scrollIntoView(h.start,{y:'start',yMargin:30})})
+    if(this.reading) {
+      const target=this.article.querySelector('[data-idx="'+i+'"]')
+      this.folds.reveal(target)
+      target?.scrollIntoView({block:'start'})
+    } else this.view.dispatch({selection:{anchor:h.start},effects:EditorView.scrollIntoView(h.start,{y:'start',yMargin:30})})
     this.focus()
   }
   jumpFragment(fragment) {
@@ -186,8 +223,9 @@ export class Page {
       this.focus()
       return
     }
-    const title=fragment.replaceAll('-',' ').toLowerCase()
-    const i=this.structure.headings.findIndex(h=>h.title.toLowerCase()===title)
+    const title=fragment.toLowerCase()
+    let i=this.structure.headings.findIndex(h=>h.title.toLowerCase()===title)
+    if(i<0)i=this.structure.headings.findIndex(h=>h.title.toLowerCase()===title.replaceAll('-',' '))
     if(i>=0)this.jumpHeading(i)
   }
   format(id) {

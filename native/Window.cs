@@ -295,6 +295,7 @@ namespace StarMD {
             object data=await Hub.IO<object>(()=>{
                 Note n=String.IsNullOrEmpty(r.uid)?null:v.Find(r.uid);
                 switch(r.cmd) {
+                    case "wiki":return v.WikiPath(n,r.path);
                     case "siblings": {
                         var dir=Path.GetDirectoryName(n.path);
                         return Vault.Children(dir,false).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray();

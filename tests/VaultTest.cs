@@ -18,8 +18,12 @@ class VaultTest {
         first.Flush();
         Check(first.sync==null && !File.Exists(Path.Combine(data,"sync.json")),"fresh install stays local");
         Check(!first.db.settings.syncFolds && !Json.Decode<Settings>("{\"size\":17}").syncFolds,"fresh and legacy settings keep outline independent");
+        Check(first.db.settings.zoom==100 && Json.Decode<Settings>("{\"size\":17}").zoom==100,"legacy and fresh vaults start at 100 percent");
+        Check(Json.Decode<Settings>("{\"zoom\":12}").zoom==50 && Json.Decode<Settings>("{\"zoom\":200}").zoom==150,"document zoom is limited to 50-150 percent");
+        first.db.settings.zoom=117;
         first.db.settings.syncFolds=true;first.Touch(false);first.Flush();
         Check(new Vault(data).db.settings.syncFolds,"linked heading folds preference survives restart");
+        Check(new Vault(data).db.settings.zoom==117,"document zoom survives restart");
         var cancel=System.Threading.CancellationToken.None;
         var created=SyncFolders.Search(share,cancel);
         string dir=Path.Combine(share,"StarMDSync");
@@ -69,10 +73,40 @@ class VaultTest {
         new Exchange(reader).Select(renamed,SyncFolders.Search(Path.Combine(root,"迁移"),cancel));
         Check(reader.Find(prior.uid).cursor==2 && reader.Find(prior.uid).total==1 && reader.Find(prior.uid).reading,"renamed v1.0.0 folder preserves UID, count and reading position");
     }
+    static void WikiPaths(string root) {
+        var vault=new Vault(Path.Combine(root,"wiki-index"));
+        var home=Directory.CreateDirectory(Path.Combine(root,"wiki")).FullName;
+        var drafts=Directory.CreateDirectory(Path.Combine(root,"草稿")).FullName;
+        var archive=Directory.CreateDirectory(Path.Combine(root,"归档")).FullName;
+        string source=Path.Combine(home,"起点.md"),one=Path.Combine(drafts,"手记.md"),two=Path.Combine(archive,"手记.md"),local=Path.Combine(home,"手记.md");
+        foreach(string file in new[]{source,one,two,local})File.WriteAllText(file,"# "+file);
+        var note=vault.Track(source);
+        vault.Track(one);
+        Check(vault.WikiPath(note,"手记.md")==local,"wiki link prefers local note even before indexing");
+        var outer=vault.Track(Path.Combine(home,"手记.md"));
+        Check(vault.WikiPath(outer,"草稿/手记.md")==one,"wiki link resolves the indexed folder suffix");
+        Check(vault.WikiPath(outer,"起点.md")==source,"same folder link keeps the original path");
+        var other=vault.Track(two);
+        Check(vault.WikiPath(other,"起点.md")==source,"unique indexed name works across folders");
+        string index=Path.Combine(root,"入口.md");
+        File.WriteAllText(index,"[[手记]]");
+        var entry=vault.Track(index);
+        bool ambiguous=false;
+        try {vault.WikiPath(entry,"手记.md");}catch(IOException e){ambiguous=e.Message.Contains("同名");}
+        Check(ambiguous,"ambiguous wiki link requests a folder instead of choosing a note");
+        Check(vault.WikiPath(entry,"归档/手记.md")==two,"explicit relative path resolves ambiguity");
+        foreach(string invalid in new[]{"../草稿/手记.md","file.txt",source,"不存在.md"}) {
+            bool failed=false;
+            try {vault.WikiPath(note,invalid);}catch(IOException){failed=true;}
+            Check(failed,"wiki rejects "+(invalid==source?"absolute path":invalid));
+        }
+        Check(Directory.GetFiles(home).Length==2,"missing wiki link creates no new file");
+    }
     static void Main(string[] args) {
         string root=Path.GetFullPath(args[0]);
         Directory.CreateDirectory(root);
         Locations(root);
+        WikiPaths(root);
         string a=Path.Combine(root,"a"), b=Path.Combine(root,"b"), od=Path.Combine(root,"exchange"), vault=Path.Combine(root,"folder");
         Directory.CreateDirectory(vault);Directory.CreateDirectory(od);
         string p=Path.Combine(vault,"空 格.MD"),txt=Path.Combine(vault,"fake.txt"),moved=Path.Combine(root,"文件夹外.md");

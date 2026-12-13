@@ -1,6 +1,6 @@
 {
   "name":"starmd",
-  "version":"1.0.3",
+  "version":"1.0.4",
   "private":true,
   "type":"module",
   "scripts":{"build":"node build.mjs","test":"node --test tests/core.test.mjs"},
@@ -12,6 +12,7 @@
     "@codemirror/view":"^6.38.3",
     "@lezer/highlight":"^1.2.1",
     "@lezer/markdown":"^1.4.3",
+    "katex":"0.19.1",
     "markdown-it":"^14.1.1",
     "lucide":"^0.468.0"
   },

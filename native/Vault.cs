@@ -132,6 +132,8 @@ namespace StarMD {
     public class Settings {
         public string font="Microsoft YaHei UI", background="#181818", foreground="#ffffff", accent="#e5bd78", blue="#85b6f8", gray="#a3a3a3";
         public int size=17, interval=2000, width=248;
+        int scale=100;
+        public int zoom { get { return scale; } set { scale=Math.Max(50,Math.Min(150,value)); } }
         public string sort="recent";
         public bool side=true, syncFolds=false;
     }
@@ -201,6 +203,19 @@ namespace StarMD {
         }
         public void Touch(bool share=true) { changed=true; if(share) exportPending=true; }
         public Note Find(string uid) {Note n; if(!uids.TryGetValue(uid??"",out n)) throw new IOException("没有找到这条文件记录。"); return n;}
+        public string WikiPath(Note source,string relative) {
+            string path=(relative??"").Replace('/','\\');
+            if(!Disk.IsMD(path) || Path.IsPathRooted(path) || path.Contains(":") || path.Split('\\').Contains(".."))
+                throw new IOException("内链仅支持本地 Markdown 笔记。");
+            string folder=Path.GetDirectoryName(source.path).TrimEnd('\\')+"\\";
+            string local=Disk.Full(Path.Combine(folder,path));
+            if(!local.StartsWith(folder,StringComparison.OrdinalIgnoreCase))throw new IOException("内链路径无效。");
+            if(File.Exists(local))return local;
+            var matches=db.notes.Where(n=>!n.missing && n.path.EndsWith("\\"+path,StringComparison.OrdinalIgnoreCase) && File.Exists(n.path)).Take(2).ToArray();
+            if(matches.Length==1)return matches[0].path;
+            if(matches.Length>1)throw new IOException("有多篇同名笔记，请在内链中加上文件夹名。");
+            throw new IOException("未找到内链笔记 "+path);
+        }
         public Note ByPath(string path) {Note n;paths.TryGetValue(path,out n);return n;}
         public Note ByUid(string uid) {Note n;uids.TryGetValue(uid,out n);return n;}
         public object State() {

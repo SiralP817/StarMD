@@ -1,5 +1,6 @@
 import {icon,icons} from './icons.js'
-import {Page} from './editor.js'
+import {Page,render} from './editor.js'
+import guideText from '../docs/guide.md'
 import {base,parent,esc,by,formats} from './model.js'
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
 let state,settings,registered=false,side='history',filterKind='recent',filterValue='',active=null,pages=[],serial=0,saveTimer,toastTimer,menuFns=[],lastActive=null,scan=false,closing=false,dragging=null,sideEpoch=0,isDetached=false
@@ -37,11 +38,45 @@ const sortTime=last=>{
   if(date.toDateString()===new Date().toDateString())return '今天 '+hm
   return date.toLocaleDateString('zh-CN') 
 }
+// Resize text at layout time so CodeMirror can measure carets and selection normally.
+// KaTeX uses em units. Images with intrinsic or explicit pixel sizes need their own scale.
+let zoomDraft=null,zoomTimer
+function displayZoom() {
+  const percent=zoomDraft??settings.zoom,scale=percent/100
+  const panes=$('#panes'),size=settings.size*scale+'px'
+  if(panes.style.getPropertyValue('--zoom')===String(scale)&&panes.style.getPropertyValue('--size')===size)return
+  const reader=active?.reading&&!active.restore?active.reader:null
+  const ratio=reader&&active.position().ratio
+  panes.style.setProperty('--zoom',scale)
+  panes.style.setProperty('--base-size',settings.size+'px')
+  panes.style.setProperty('--size',size)
+  $('[data-do=zoomReset]').textContent=percent+'%'
+  $('[data-do=zoomOut]').disabled=percent<=50
+  $('[data-do=zoomIn]').disabled=percent>=150
+  for(const page of pages)page.view.requestMeasure()
+  if(reader)reader.scrollTop=ratio*Math.max(0,reader.scrollHeight-reader.clientHeight)
+}
+async function commitZoom() {
+  clearTimeout(zoomTimer)
+  if(zoomDraft===null)return
+  const zoom=zoomDraft
+  zoomDraft=null
+  if(settings.zoom!==zoom)await configure({zoom})
+}
+function zoomBy(step) {
+  const next=step?Math.max(50,Math.min(150,(zoomDraft??settings.zoom)+step)):100
+  if(next===(zoomDraft??settings.zoom))return
+  zoomDraft=next
+  displayZoom()
+  clearTimeout(zoomTimer)
+  zoomTimer=setTimeout(()=>safely(commitZoom),180)
+}
 function applySettings(p) {
   const prev=settings;settings={...p}
   const style=document.documentElement.style
   const set=(k,v)=>style.setProperty('--'+k,v)
-  for(const [k,v] of Object.entries({bg:p.background,fg:p.foreground,gold:p.accent,muted:p.gray,blue:p.blue,size:p.size+'px',font:JSON.stringify(p.font),side:p.width+'px'}))set(k,v)
+  for(const [k,v] of Object.entries({bg:p.background,fg:p.foreground,gold:p.accent,muted:p.gray,blue:p.blue,font:JSON.stringify(p.font),side:p.width+'px'}))set(k,v)
+  displayZoom()
   const rgb=p.accent.slice(1).match(/../g).map(x=>parseInt(x,16))
   set('onGold',rgb[0]*.3+rgb[1]*.59+rgb[2]*.11>140?'#1c1914':'#fff')
   document.documentElement.style.colorScheme=parseInt(p.background.slice(1,3),16)>140?'light':'dark'
@@ -51,7 +86,7 @@ function applySettings(p) {
     clearInterval(saveTimer)
     saveTimer=setInterval(()=>{for(const page of pages)if(page.dirty&&!page.error&&!page.view.composing)safely(()=>save(page))},p.interval)
   }
-  if(prev && (prev.font!==p.font||prev.size!==p.size||prev.side!==p.side))for(const page of pages)page.view.requestMeasure()
+  if(prev && (prev.font!==p.font||prev.side!==p.side))for(const page of pages)page.view.requestMeasure()
   if(prev&&prev.syncFolds!==p.syncFolds) {
     for(const page of pages)page.folds.independent=new Set(page.folds.body.keys())
     if(active&&side==='outline')renderSide()
@@ -237,6 +272,7 @@ const events={
     status(p)
     clearTimeout(p.editTimer);p.editTimer=setTimeout(()=>{
       p.folds.refresh()
+      p.refreshStyles()
       if(p===active) {
         if(side==='outline')renderSide()
         if(!$('#finder').hidden)runSearch(false,true)
@@ -249,12 +285,20 @@ const events={
     clearTimeout(p.posTimer);p.posTimer=setTimeout(()=>{remember(p);markHeading()},320)
   },
   context(p,e){editorMenu(p,e.clientX,e.clientY)},
-  link(p,url){
+  link(p,url,wiki=false){
     if(!url)return
     safely(async()=>{
       if(/^https?:\/\//i.test(url))return rpc('link',{text:url})
       if(url.startsWith('#'))return p.jumpFragment(decodeURIComponent(url.slice(1)))
-      let ref=decodeURIComponent(url.split('#')[0])
+      const [path,fragment]=url.split('#'),ref=decodeURIComponent(path)
+      if(wiki) {
+        const page=await open({path:await rpc('wiki',{uid:p.uid,path:ref})})
+        if(page&&fragment) {
+          page.restore=null
+          page.jumpFragment(decodeURIComponent(fragment))
+        }
+        return
+      }
       if(/\.md$/i.test(ref)&&!/^([a-z]+:|[\\/])/i.test(ref))return open({path:parent(p.note.path)+'\\'+ref.replaceAll('/','\\')})
       toast('仅支持本地 .md 链接和网页链接。')
     })
@@ -263,7 +307,7 @@ const events={
 async function open(arg,cmd='open') {
   if(!arg)return
   const current=pages.find(p=>p.uid===arg.uid || (arg.path && p.note.path.toLowerCase()===arg.path.toLowerCase()))
-  if(current && cmd==='open'){selectPage(current);return}
+  if(current && cmd==='open'){selectPage(current);return current}
   const result=await rpc(cmd,arg)
   if(!result)return
   if(result.candidate) {
@@ -276,9 +320,9 @@ async function open(arg,cmd='open') {
     return open({uid:result.detected,enable:true})
   }
   const known=findPage(result.note.uid)
-  if(known){selectPage(known);return}
+  if(known){selectPage(known);return known}
   const p=new Page(result,events)
-  pages.push(p);selectPage(p)
+  pages.push(p);selectPage(p);return p
 }
 async function openNote(n) {
   if(n.missing && !await rpc('locate',{uid:n.uid}))return
@@ -366,6 +410,7 @@ async function quit() {
   closing=true
   try {
     document.body.inert=true
+    await commitZoom()
     for(const p of [...pages])if(!await flush(p)) {
       selectPage(p);toast('有内容未保存，请先处理上方提示。');send('exitCancel');return
     }
@@ -412,6 +457,7 @@ function menu(x,y,items) {
   m.style.top=Math.max(7,Math.min(y,innerHeight-m.offsetHeight-8))+'px'
 }
 function below(btn,items) {const r=btn.getBoundingClientRect();menu(r.left,r.bottom+5,items)}
+const headingStart=formats.findIndex(([id])=>id==='h1')
 function formatItems(p,start=0,end=formats.length) {return formats.slice(start,end).map(([id,label,ex,key])=>[label,id,()=>p.format(id),key,ex])}
 function editorMenu(p,x,y) {
   const copy=()=>rpc('clip',{text:p.selection})
@@ -420,8 +466,8 @@ function editorMenu(p,x,y) {
     ['剪切','cut',async()=>{if(p.selection){await copy();p.replace('')}},'Ctrl+X'],
     ['复制','copy',copy,'Ctrl+C'],['粘贴','paste',async()=>p.replace(await rpc('paste')),'Ctrl+V'],
     null,'行内格式　·　[前缀, 后缀]',...formatItems(p,0,6),null,
-    ['标题 1 – 6','heading',()=>menu(x,y,formatItems(p,12)),'Ctrl+1–6','[# … ######]'],
-    ...formatItems(p,6,12)
+    ['标题 1 – 6','heading',()=>menu(x,y,formatItems(p,headingStart)),'Ctrl+1–6','[# … ######]'],
+    ...formatItems(p,6,headingStart)
   ])
 }
 function fileItems(n) {
@@ -458,7 +504,16 @@ async function category(n) {
     if(!n)switchFilter('cat',value)
   }
 }
+function showGuide() {
+  const guide=$('#guide'),article=guide.querySelector('article')
+  if(!article.childElementCount)article.innerHTML=render(guideText.replace(/^# .*\r?\n/,''))
+  guide.showModal()
+  article.parentElement.scrollTop=0
+  article.parentElement.focus({preventScroll:true})
+}
+$('#guide button').onclick=()=>$('#guide').close()
 async function prefs() {
+  await commitZoom()
   const fonts=await rpc('fonts'),p={...settings}
   const colorFields=[['background','背景'],['foreground','文字'],['gray','灰色'],['accent','主高亮'],['blue','链接']]
   const html=`<div class="syncTitle"><h3>阅读记录同步</h3>
@@ -471,6 +526,7 @@ async function prefs() {
    <h3>编辑与阅读</h3>
    <label class="setting">全局字体<select id="font">${[...new Set([p.font,...fonts])].map(f=>`<option ${p.font===f?'selected':''}>${esc(f)}</option>`).join('')}</select></label>
    <label class="setting">正文字号（px）<input type="number" min="12" max="36" id="size" value="${p.size}" required></label>
+   <label class="setting">文档缩放（50%–150%）<input type="number" min="50" max="150" id="zoom" value="${p.zoom}" required></label>
    <label class="setting">自动保存间隔（1000–5000 ms）<input type="number" min="1000" max="5000" id="interval" value="${p.interval}" required></label>
    <label class="setting foldSetting"><span>同步目录与正文的标题折叠<small>开启时以正文为准，之后两边一起展开或折叠。</small></span><input type="checkbox" id="syncFolds" ${p.syncFolds?'checked':''}></label>
    <h3>界面颜色</h3><div class="colors">${colorFields.map(([k,label])=>`<label class="setting"><input type="color" id="color-${k}" value="${p[k]}">${label}</label>`).join('')}<button class="borderBtn" type="button" id="resetColor">恢复默认</button></div>
@@ -478,6 +534,8 @@ async function prefs() {
    <div class="setting"><button class="borderBtn" type="button" id="register"></button><button class="borderBtn" type="button" id="defaultApp">选择默认应用 ${icon('show')}</button></div>
    <p class="smallText">仅关联 .md。注册后，在 Windows 默认应用中搜索 .md 并选择 StarMD。</p>`
   const done=openDialog('全局设置',html,'保存设置')
+  $('#modal .dlgHead h2').insertAdjacentHTML('afterend','<button type="button" id="openGuide">'+icon('book')+'使用说明</button>')
+  $('#openGuide').onclick=showGuide
   const modal=$('#modal'),form=modal.querySelector('form'),pick=$('#syncPick'),local=$('#syncLocal')
   const matches=$('#syncMatches'),pathLabel=$('#syncPath'),hint=$('#syncHint'),submit=form.querySelector('[type=submit]')
   let choice,searching=false,saving=false
@@ -522,7 +580,7 @@ async function prefs() {
   form.onsubmit=async e=>{
     e.preventDefault()
     if(submit.disabled||saving)return
-    const next={font:$('#font').value,size:+$('#size').value,interval:+$('#interval').value,syncFolds:$('#syncFolds').checked}
+    const next={font:$('#font').value,size:+$('#size').value,zoom:+$('#zoom').value,interval:+$('#interval').value,syncFolds:$('#syncFolds').checked}
     for(const [k] of colorFields)next[k]=$('#color-'+k).value
     if(next.foreground===next.background){syncView('背景与文字不能使用同一种颜色。');hint.scrollIntoView({block:'nearest'});return}
     saving=true;syncView('正在保存…')
@@ -551,7 +609,7 @@ function buildTools() {
   const fmt=id=>{const [,label,ex,key]=formats.find(f=>f[0]===id);return b(id,label+'   '+ex+'   '+key)}
   $('#formatbar').innerHTML=b('heading','标题级别  Ctrl+1–6','标题 '+icon('down'))+sep+
     ['bold','italic','strike','inline'].map(fmt).join('')+sep+
-    ['list','number','task','quote'].map(fmt).join('')+sep+['link','image','block','rule'].map(fmt).join('')+
+    ['list','number','task','quote'].map(fmt).join('')+sep+['link','image','block','math','rule'].map(fmt).join('')+
     '<div class="spacer"></div>'+b('undo','撤销  Ctrl+Z')+b('redo','重做  Ctrl+Y')
 }
 async function action(k,el,event) {
@@ -583,10 +641,13 @@ async function action(k,el,event) {
     case 'system':return rpc('system',{text:$('#siblings')?.value||''})
     case 'read':return mode(true)
     case 'edit':return mode(false)
+    case 'zoomOut':return zoomBy(-10)
+    case 'zoomIn':return zoomBy(10)
+    case 'zoomReset':return zoomBy(0)
     case 'find':return find()
     case 'endFind':return endFind()
     case 'next':case 'prev':return p.next((event.shiftKey?10:1)*(k==='next'?1:-1))
-    case 'heading':return below(el,formatItems(p,12))
+    case 'heading':return below(el,formatItems(p,headingStart))
     case 'retry':
       if(p.dirty)return save(p,true)
       return reload(p,false)
@@ -616,7 +677,7 @@ document.addEventListener('click',e=>safely(async()=>{
 }))
 document.addEventListener('pointerdown',e=>{
   if(!e.target.closest('#menu'))closeMenu()
-  if(e.target.closest('#formatbar,#menu'))e.preventDefault()
+  if(e.target.closest('#formatbar,#menu,#zoomControls'))e.preventDefault()
 },true)
 document.addEventListener('contextmenu',e=>{
   const el=e.target.closest('[data-id]')
@@ -642,6 +703,11 @@ document.addEventListener('keydown',e=>{
   if(ctrl&&k==='s'&&!e.shiftKey)return run(()=>save(p,true))
   if(ctrl&&k==='w')return run(()=>closePage(p))
   if(ctrl&&k==='e')return run(()=>mode(!p.reading))
+  if(ctrl&&!e.altKey) {
+    if(k==='+'||k==='=')return run(()=>zoomBy(10))
+    if(k==='-'||k==='_')return run(()=>zoomBy(-10))
+    if(k==='0')return run(()=>zoomBy(0))
+  }
   if(!$('#finder').hidden) {
     if(k==='escape')return run(endFind)
     if(e.target!==$('#scope') && (e.target===$('#q')||k==='f3'||e.target.closest('#finder')||e.shiftKey||k.startsWith('page'))) {
@@ -653,6 +719,12 @@ document.addEventListener('keydown',e=>{
   const cmd=({'b':'bold','i':'italic','k':'link','`':'inline','s':'strike','>':'quote','。':'quote'})[k]||(/^[1-6]$/.test(k)?'h'+k:null)
   if(cmd)return run(()=>p.format(cmd))
 },true)
+$('#panes').addEventListener('wheel',e=>{
+  if(!active||!e.ctrlKey||!e.deltaY||$('#modal').open)return
+  e.preventDefault()
+  e.stopPropagation()
+  zoomBy(e.deltaY<0?10:-10)
+},{passive:false,capture:true})
 $('#filter').oninput=renderHome
 $('#sort').onchange=e=>safely(()=>configure({sort:e.target.value}))
 $('#q').oninput=()=>runSearch()

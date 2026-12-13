@@ -1,5 +1,4 @@
-import {parser,GFM} from '@lezer/markdown'
-const md=parser.configure(GFM)
+import {noteParser,sourceRegions,projectSource,callout,wikiAt} from './notation.js'
 const headingType=/^(ATX|Setext)Heading([1-6])$/
 // A section ends at the next peer, higher heading, or enclosing block boundary.
 function sectionEnd(heading,level) {
@@ -12,10 +11,21 @@ function sectionEnd(heading,level) {
   return last.to
 }
 export const emptyAnchor=/<a[ \t]+id[ \t]*=[ \t]*(["'])([^\s"'<>]+)\1[ \t]*>[ \t]*<\/a[ \t]*>/gi
-export function structure(text) {
-  const headings=[], emphasis=[]
-  md.parse(text).iterate({enter(node) {
+const headingMarkup=new RegExp(emptyAnchor.source+'|!?\\[\\[[^\\]\\n]+\\]\\]|==','gi')
+export function structure(source) {
+  const headings=[],emphasis=[],styles=sourceRegions(source)
+  const {text,position}=projectSource(source,styles)
+  noteParser.parse(text).iterate({enter(node) {
     const {from,to,name}=node
+    if(name==='NoteHighlight'||name==='WikiLink'||name==='InlineMath')styles.push({from:position(from),to:position(to,true),kind:name})
+    if(name==='Paragraph'&&text.startsWith('[!',from)) {
+      const parent=node.node.parent,quoted=parent.name==='Blockquote'
+      const info=callout(text.slice(from,to),quoted)
+      if(info&&(parent.name==='Document'||quoted&&/^>[ \t]*$/.test(text.slice(parent.from,from)))) {
+        styles.push({from:position(from),to:position(quoted?parent.to:to,true),kind:'callout'})
+        styles.push({from:position(from),to:position(from+info.size,true),kind:'calloutTag'})
+      }
+    }
     const match=headingType.exec(name)
     if(match) {
       let a=from,b=to
@@ -25,14 +35,18 @@ export function structure(text) {
       }
       while(a<b && /\s/.test(text[a]))a++
       while(b>a && /\s/.test(text[b-1]))b--
-      const label=text.slice(a,b).replace(emptyAnchor,(tag,quote,id,index)=>
-        node.node.resolve(a+index,1).name==='HTMLTag'?'':tag)
+      const label=text.slice(a,b).replace(headingMarkup,(s,quote,id,i)=>{
+        const type=node.node.resolve(a+i,1).name
+        if(type==='HighlightMark'||type==='HTMLTag')return ''
+        return type==='WikiLink'?wikiAt(s,0)?.label||s:s
+      }).replace(/[ \t]+/g,' ')
       const level=+match[2],until=sectionEnd(node.node,level)
-      headings.push({from:a,to:b,start:from,end:to,until,level,title:label.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'})
+      const title=label.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(\*\*|__|`|~~|\*)/g,'').trim()||'未命名标题'
+      headings.push({from:position(a),to:position(b,b>a),start:position(from),end:position(to,true),until:position(until,true),level,title})
     }
     if(name==='Emphasis' || name==='StrongEmphasis') {
       const m=name==='Emphasis'?1:2
-      emphasis.push({from:from+m,to:to-m})
+      emphasis.push({from:position(from+m),to:position(to-m,true)})
     }
   }})
   const ancestors=[]
@@ -42,7 +56,7 @@ export function structure(text) {
     h.hasChildren=i+1<headings.length&&headings[i+1].start<h.until
     ancestors.push(i)
   }
-  return {headings,emphasis}
+  return {headings,emphasis,styles}
 }
 export function literal(q) {return new RegExp(q.replace(/[.*+?^$()|[\]\\]/g,'\\$&'),'giu')}
 export function matches(text,q,scope,tree) {
@@ -78,6 +92,7 @@ export const formats=[
   ['number','有序列表','1. 内容','','1. '],
   ['task','任务列表','- [ ] 内容','','- [ ] '],
   ['rule','分隔线','---','','\n---\n',''],
+  ['math','数学块 · LaTeX','[$↵, ↵$]','','$\n','\n$'],
   ...Array.from({length:6},(_,i)=>['h'+(i+1),'标题 '+(i+1),'#'.repeat(i+1)+' 标题','Ctrl+'+(i+1),'#'.repeat(i+1)+' '])
 ]
 export function transform(s,from,to,id) {
@@ -94,7 +109,7 @@ export function transform(s,from,to,id) {
       return {from,to,insert:inner,a:from,b:from+inner.length}
     }
     let pre=left,post=right
-    if(id==='block') {
+    if(id==='block'||id==='math') {
       if(from>0&&s[from-1]!=='\n')pre='\n'+pre
       if(to<s.length&&s[to]!=='\n')post+='\n'
     }

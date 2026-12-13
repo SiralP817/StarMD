@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {structure,matches,step,transform,by,base,parent} from '../ui/model.js'
+import {structure,matches,step,transform,by,base,parent,formats} from '../ui/model.js'
 import {EditorState} from '@codemirror/state'
 import {chinesePairs,pairInput,moveText} from '../ui/editing.js'
 import {render} from '../ui/editor.js'
@@ -95,5 +95,82 @@ test('空锚点支持中英文 ID，其他 HTML 和代码示例保持原样',()=
  assert.ok(!html.includes('<script>')&&!html.includes('<a id="bad"'))
  assert.equal(structure('## <a id="board"></a> 看板').headings[0].title,'看板')
  assert.equal(structure('## `<a id="board"></a>`').headings[0].title,'<a id="board"></a>')
+})
+test('高亮只去掉内侧空白，保留加粗、内链和周围正文',()=>{
+ const html=render('甲 == 限时 == 与 ==**重要**==、==[[项目|别名]]==。')
+ assert.match(html,/甲 <mark>限时<\/mark> 与 <mark><strong>重要<\/strong><\/mark>、<mark><a [^>]*>别名<\/a><\/mark>。/)
+ assert.doesNotMatch(render('==未完成\n\n== ==\n\n\\==原样==\n\n标题\n==='),/<mark>/)
+ assert.equal(structure('## ==[[文件|代号]]== `<a id="示例"></a>` <a id="目标"></a>').headings[0].title,'代号 <a id="示例"></a>')
+})
+test('笔记块支持标题、折叠、列表、嵌套、独立提示，普通引用和链接不受影响',()=>{
+ const html=render('> [!NOTE]- **回顾**\n> - 甲\n> - 乙\n>\n> > [!warning]+ 警告\n> > ==重点==\n\n[!tips]\n下一步\n\n> 普通引用\n\n[!tip](https://example.com)')
+ assert.match(html,/<details class="callout" data-callout="note"><summary [^>]*>.*<strong>回顾<\/strong>.*<\/summary><ul>/)
+ assert.match(html,/<details class="callout" data-callout="warning" open="">/)
+ assert.match(html,/<mark>重点<\/mark>/)
+ assert.match(html,/<section class="callout" data-callout="tips">.*<span>提示<\/span>.*<p>下一步<\/p>/)
+ assert.match(html,/<blockquote>\s*<p>普通引用<\/p>/)
+ assert.match(html,/<a href="https:\/\/example.com">!tip<\/a>/)
+ assert.match(render('> [!自定义] <script>'),/data-callout="自定义".*&lt;script&gt;/)
+})
+test('注释在阅读和目录中隐藏，编辑位置与强调查找仍以原文计数',()=>{
+ const src='前%%仅编辑%%后\n\n%%\n# 伪标题\n**秘密**\n%%\n\n## 正文\n**秘密**'
+ const ast=structure(src),html=render(src)
+ assert.deepEqual(ast.headings.map(h=>h.title),['正文'])
+ assert.equal(ast.headings[0].start,src.indexOf('## 正文'))
+ assert.equal(matches(src,'秘密','em',ast).length,1)
+ assert.equal(ast.styles.filter(s=>s.kind==='comment').length,2)
+ assert.match(html,/<p>前后<\/p>/)
+ assert.doesNotMatch(html,/仅编辑|伪标题|%%/)
+ assert.match(render('%%未结束'),/%%未结束/)
+ assert.match(render('\\%%原样\\%%'),/%%原样%%/)
+ assert.doesNotMatch(render('$$\n公式未完成\n%%隐藏%%'),/隐藏/)
+})
+test('行首的注释不会让后续文本变成缩进代码，折叠、强调和标记保留原始偏移',()=>{
+ const text='%%前言%%## 第一节\n%%注释%%**内容** ==重点==\n\n## 第二节\n原文'
+ const ast=structure(text),[first,second]=ast.headings
+ assert.deepEqual(ast.headings.map(h=>h.title),['第一节','第二节'])
+ assert.equal(first.start,text.indexOf('## 第一节'))
+ assert.equal(second.start,text.indexOf('## 第二节'))
+ assert.equal(text.slice(first.end,first.until),'\n%%注释%%**内容** ==重点==')
+ assert.equal(text.slice(ast.emphasis[0].from,ast.emphasis[0].to),'内容')
+ const mark=ast.styles.find(s=>s.kind==='NoteHighlight')
+ assert.equal(text.slice(mark.from,mark.to),'==重点==')
+ assert.match(render(text),/<strong>内容<\/strong> <mark>重点<\/mark>/)
+})
+test('代码和转义示例不进入扩展语法',()=>{
+ const sample='==甲== [[乙]] ![[图.png]] %%注释%% $x$'
+ const text='`'+sample+'`\n\n```md\n> [!note]\n'+sample+'\n$\na+b\n$\n```'
+ const html=render(text)
+ assert.doesNotMatch(html,/<mark>|data-wiki|<img|class="callout"|class="katex"/)
+ assert.equal(html.split(sample).length,3)
+ assert.deepEqual(structure(text).styles,[])
+})
+test('内链按路径和标题编码，别名转义，图片仅接受本地位图',()=>{
+ const html=render('[[资料/手记#光线|<别名>]] [[#本节]] ![[图 片/1.png|120x90]] ![[图.webp|50]]','local')
+ assert.ok(html.includes('href="'+encodeURIComponent('资料')+'/'+encodeURIComponent('手记')+'.md#'+encodeURIComponent('光线')+'" data-wiki="">&lt;别名&gt;'))
+ assert.ok(html.includes('href="#'+encodeURIComponent('本节')+'" data-wiki="">本节'))
+ assert.ok(html.includes('/img/local/'+encodeURIComponent('图 片/1.png')))
+ assert.match(html,/width="120" height="90"/)
+ assert.match(html,/width="50"/)
+ const raw='![[图.svg]] ![[文件.md]] ![[https://example.com/a.jpg]] ![[../图.png]] [[../文件]] [[C:\\笔记.md]]'
+ assert.equal(render(raw).trim(),'<p>'+raw+'</p>')
+})
+test('数学块按指定美元符号插入并选中公式，其他兼容语法不增加格式按钮',()=>{
+ assert.deepEqual(transform('',0,0,'math'),{from:0,to:0,insert:'$\n\n$',a:2,b:2})
+ assert.deepEqual(transform('x^2',0,3,'math'),{from:0,to:3,insert:'$\nx^2\n$',a:2,b:5})
+ assert.equal(transform('甲x乙',1,2,'math').insert,'\n$\nx\n$\n')
+ assert.ok(formats.some(([id])=>id==='math'))
+ assert.ok(!formats.some(([id])=>['highlight','callout','wiki','embed','comment'].includes(id)))
+})
+test('行内和块级公式分别排版，不把价格或公式内的标题当作标记',()=>{
+ const text='行内 $x^2$。\n$\n\\frac{1}{2}\n$\n\n$$a+b$$\n\n$$\n\\alpha\n$$'
+ const html=render(text)
+ assert.equal(html.match(/class="math-display"/g).length,3)
+ assert.equal(html.match(/class="math-inline"/g).length,1)
+ assert.match(html,/<mfrac>/)
+ assert.doesNotMatch(render('价格 $5 和 $10，\\$x\\$。'),/katex|math-inline/)
+ assert.deepEqual(structure('$\n# 不是标题\n$\n\n# 正文').headings.map(h=>h.title),['正文'])
+ assert.match(render('$\\unknowncommand{<b>}$'),/class="math-source">\$\\unknowncommand\{&lt;b&gt;\}\$/)
+ assert.doesNotMatch(render('$\\href{https://example.com}{a}$'),/<a href=/)
 })
 

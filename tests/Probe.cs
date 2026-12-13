@@ -23,6 +23,7 @@ namespace StarMD {
             for(int i=0;i<24;i++)text+="第 "+(i+1)+" 段，*晚风*拂过河面。\n\n";
             File.WriteAllText(md,text,new UTF8Encoding(false));File.WriteAllText(second,"# 暮色与灯光\n\n东京没有雨。",new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(notes,"同目录.txt"),"txt");
+            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(notes,"附件")).FullName,"星标.png"),Program.Bytes("icon.png"));
             timeout=new System.Threading.Timer(_=>{File.AppendAllText("probe.log","timeout");Environment.Exit(7);},null,75000,-1);
             Program.Boot(new string[0]);timeout.Dispose();
             if(File.ReadAllText(second).StartsWith("退出保存"))Log("PASS close flush\r\nCOMPLETE");
@@ -101,6 +102,68 @@ namespace StarMD {
             if(File.ReadAllText(md)!=Json.Decode<string>(await Js(w,"beforeFolds")))throw new IOException("folding changed file");
             await Js(w,"probe.active.jumpHeading(0);probe.active.scroller.scrollTop=0");
             await Task.Delay(200);
+        }
+        static async Task CheckZoom(Window w) {
+            await Js(w,"window.zoomKey=key=>document.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,bubbles:true,cancelable:true}));window.zoomButton=id=>document.querySelector('[data-do=zoom'+id+']');"+
+                "window.wide=article.querySelector('img[height]');window.sizesNow=()=>{const font=s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize),width=s=>article.querySelector(s).getBoundingClientRect().width;"+
+                "return [font('#panes .reader'),font('#panes .reader h1'),font('#panes .math-display .katex'),width('img'),width('.math-display .mfrac'),width('img:not([width])'),font('#docBar'),width('img[height]'),article.querySelector('img[height]').getBoundingClientRect().height]};"+
+                "window.baseSizes=sizesNow();window.scaledBy=f=>sizesNow().every((n,i)=>n>0&&Math.abs(n-baseSizes[i]*(i===6?1:f))<1)");
+            await Check(w,"scaledBy(1) && zoomButton('Reset').textContent==='100%' && probe.state.settings.zoom===100","default zoom and both sized and intrinsic images");
+            Log("zoom 100 "+await Js(w,"JSON.stringify(baseSizes)"));
+            await Check(w,"Math.abs(baseSizes[7]-wide.parentElement.clientWidth)<1 && Math.abs(baseSizes[7]/baseSizes[8]-4)<.02","oversized image fits its column and retains the requested aspect ratio");
+            await Input(w,"dispatchMouseEvent",new {type="mouseWheel",x=720,y=340,deltaX=0,deltaY=-120,modifiers=2});
+            await Check(w,"zoomButton('Reset').textContent==='110%' && probe.state.settings.zoom===110","Ctrl+wheel changes document zoom");
+            await Js(w,"zoomKey('=');zoomKey('+');for(let i=0;i<4;i++)zoomButton('In').click()");
+            Log("zoom 150 "+await Js(w,"JSON.stringify(sizesNow())"));
+            await Check(w,"scaledBy(1.5) && zoomButton('In').disabled && probe.state.settings.zoom===150","150 percent scales body, heading, formula and images, but keeps UI size");
+            await Check(w,"wide.parentElement.scrollWidth>wide.parentElement.clientWidth && probe.active.reader.scrollWidth===probe.active.reader.clientWidth","only the enlarged image scrolls horizontally");
+            await Js(w,"zoomButton('Reset').click();for(let i=0;i<7;i++)zoomKey('-')");
+            Log("zoom 50 "+await Js(w,"JSON.stringify(sizesNow())"));
+            await Check(w,"scaledBy(.5) && zoomButton('Out').disabled && probe.state.settings.zoom===50","50 percent scales text, formula and images proportionally");
+            await Js(w,"zoomKey('0')");
+            await Check(w,"scaledBy(1) && zoomButton('Reset').textContent==='100%' && probe.state.settings.zoom===100 && probe.active.text===notationSample","Ctrl+0 restores size without editing Markdown");
+            await Js(w,"probe.prefs()");
+            await Check(w,"document.querySelector('#modal').open && document.querySelector('#zoom').value==='100'","settings show the current scale");
+            await Js(w,"document.querySelector('#zoom').value=117;document.querySelector('#modal form').requestSubmit()");
+            await Check(w,"!document.querySelector('#modal').open && scaledBy(1.17) && probe.state.settings.zoom===117","precise percentage entered in settings applies to all content");
+            await Js(w,"zoomKey('0')");
+            await Js(w,"probe.mode(false);zoomButton('Out').click()");
+            await Check(w,"parseFloat(getComputedStyle(probe.active.view.dom).fontSize)===15.3 && probe.state.settings.zoom===90","editor and reader share the same scale");
+            await Js(w,"zoomButton('Reset').click();probe.mode(true)");
+            await Check(w,"scaledBy(1) && probe.state.settings.zoom===100 && probe.active.text===notationSample","click percentage resets editor and reader zoom");
+        }
+        static async Task CheckNotation(Window w) {
+            string sample="# 光线与构图\n\n拍摄前先确定== 画面的重心 ==，再选择取景范围。%%仅编辑时可见%%\n\n"+
+                "> [!tips] 留意光线的方向\n> 侧光能表现物体的**立体感**，逆光可以勾勒轮廓。参考 [[暮色与灯光|傍晚的拍摄记录]]。\n\n"+
+                "> [!note]- 构图练习\n> 调整快门，记录曝光变化。\n> > [!warning] 检查高光\n> > 保留窗外的细节。\n\n"+
+                "## 视角计算\n\n焦距为 $f$、感光元件宽度为 $d$ 时，水平视角为\n\n$\n\\theta=2\\arctan\\left(\\frac{d}{2f}\\right)\n$\n\n"+
+                "![[附件/星标.png|48]]\n\n[!tips] 独立写法\n简短提示\n\n$$x^2+y^2=r^2$$\n\n![普通图片](附件/星标.png)\n\n![[附件/星标.png|2800x700]]\n";
+            await Js(w,"window.savedSource=probe.active.text;window.newSource=text=>{const p=probe.active;p.view.dispatch({changes:{from:0,to:p.text.length,insert:text},selection:{anchor:0}});p.scroller.scrollTop=0;p.focus()};newSource('');document.querySelector('#formatbar [data-do=math]').click()");
+            await Check(w,"probe.active.text==='$\\n\\n$' && probe.active.sel.head===2 && probe.active.sel.empty","math toolbar inserts the requested dollar block and places the caret inside");
+            await Js(w,"probe.active.el.dispatchEvent(new MouseEvent('contextmenu',{clientX:440,clientY:90,bubbles:true}))");
+            await Check(w,"document.querySelector('#menu').innerText.includes('LaTeX') && !/高亮|提示块|笔记块|注释|内链/.test(document.querySelector('#menu').innerText) && !/高亮|提示块|笔记块|注释|内链/.test(document.querySelector('#formatbar').innerHTML)","only math added to the toolbar and context menu");
+            await Js(w,"document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));window.notationSample="+Json.Encode(sample)+";newSource(notationSample);window.article=probe.active.article");
+            await Check(w,"document.querySelector('.md-NoteHighlight') && document.querySelector('.md-calloutTag') && document.querySelector('.md-comment') && document.querySelector('.md-WikiLink') && document.querySelector('.md-mathBlock')","editor styles without hiding source");
+            await Shot(w,"notation-edit");
+            await Js(w,"probe.mode(true)");
+            await Check(w,"article.querySelector('mark')?.textContent==='画面的重心' && !article.innerText.includes('==') && !article.innerText.includes('仅编辑时可见')","reader trims highlight padding and hides comments");
+            await Check(w,"article.querySelectorAll('[data-callout=tips]').length===2 && article.querySelector('.callout-icon svg') && article.querySelector('.callout strong')?.textContent==='立体感' && !article.querySelector('details').open","quoted and bare tips, nested callouts, icons and Markdown");
+            await Check(w,"article.querySelectorAll('.math-inline .katex').length===2 && article.querySelectorAll('.math-display .katex').length===2 && article.querySelector('.katex .mfrac')","inline, single-dollar and double-dollar math");
+            await Check(w,"Array.from(document.fonts).some(f=>f.family.includes('KaTeX')&&f.status==='loaded')","embedded KaTeX fonts load without a network");
+            await Check(w,"article.querySelector('img')?.naturalWidth>0 && article.querySelector('img').width===48","sized local wiki image from subfolder");
+            await Shot(w,"notation-read");
+            await CheckZoom(w);
+            await Js(w,"probe.active.search('窗外','text')");
+            await Check(w,"probe.active.hits.length===1 && article.querySelector('details').open","search opens a collapsed callout");
+            await Js(w,"probe.active.search('','text');probe.active.folds.toggle(0);probe.active.search('重心','text')");
+            await Check(w,"probe.active.hits.length===1 && article.querySelector('mark').getClientRects().length && !probe.active.folds.body.size","highlight inside a folded heading remains searchable");
+            await Js(w,"probe.active.search('','text');article.querySelector('a[data-wiki]').click()");
+            await Check(w,"probe.pages.length===2 && probe.active.text.includes('东京')","wiki alias opens the local Markdown file");
+            await Js(w,"probe.closePage(probe.active)");
+            await Check(w,"probe.pages.length===1 && probe.active.reading && probe.active.text===notationSample","returning to the source preserves original syntax");
+            await Js(w,"probe.mode(false);newSource(savedSource)");
+            await Task.Delay(280);
+            await Check(w,"probe.active.text===savedSource && !window._failure && !document.querySelector('.md-NoteHighlight')","source and style reset");
         }
         static async Task CheckEditing(Window w) {
             await Js(w,"window.originalNote=probe.active.text;probe.active.focus();probe.active.view.dispatch({selection:{anchor:6}})");
@@ -198,6 +261,7 @@ namespace StarMD {
                 Log("editor sizes "+await Js(w,"("+sizes+")('.hn.h')"));
                 await Check(w,"("+sizes+")('.hn.h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six editor levels");
                 await CheckFolds(w);
+                await CheckNotation(w);
                 await CheckEditing(w);
                 await Js(w,"probe.mode(true)");
                 await Check(w,"document.querySelector('.reader h6')","Markdown rendered");
@@ -227,6 +291,11 @@ namespace StarMD {
                 await Js(w,"probe.prefs()");
                 await Check(w,"document.querySelector('#modal').open","settings");
                 await Shot(w,"settings");
+                await Js(w,"document.querySelector('#zoom').value=117;document.querySelector('#openGuide').click()");
+                await Check(w,"document.querySelector('#guide').open && document.querySelector('#guide article').innerText.includes('文档缩放') && document.querySelector('#guide article').innerText.includes('StarMDSync') && document.querySelector('#guide code').textContent && document.querySelector('#guide table')","full offline guide available inside settings");
+                await Shot(w,"guide");
+                await Js(w,"document.querySelector('#guide button').click()");
+                await Check(w,"document.querySelector('#modal').open && !document.querySelector('#guide').open && document.querySelector('#zoom').value==='117' && probe.state.settings.zoom===100","guide preserves unsaved settings and returns to the same form");
                 SyncRoot=Directory.CreateDirectory(Path.Combine(Directory.GetCurrentDirectory(),"云端索引")).FullName;
                 var proposed=Path.Combine(SyncRoot,"StarMDSync");
                 await Js(w,"document.querySelector('#syncPick').click()");

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="app.css">
 <title>StarMD</title>
@@ -96,12 +96,22 @@
     </div>
     <div id="alert" hidden></div>
     <div id="panes"></div>
-    <footer><span id="saveState"></span><div class="spacer"></div><span id="pos"></span><span id="length"></span><span id="encoding"></span></footer>
+    <footer><span id="saveState"></span><div class="spacer"></div><span id="pos"></span><span id="length"></span><span id="encoding"></span>
+      <div id="zoomControls" role="group" aria-label="文档缩放">
+        <button data-do="zoomOut" data-i="rule" title="缩小  Ctrl+-"></button>
+        <button data-do="zoomReset" title="恢复 100%  Ctrl+0" aria-live="polite">100%</button>
+        <button data-do="zoomIn" data-i="plus" title="放大  Ctrl++"></button>
+      </div>
+    </footer>
   </section>
 </main>
 </div>
 <div id="menu" hidden></div>
 <dialog id="modal"></dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="dlgHead"><h2 id="guideTitle">StarMD 使用说明</h2><button data-i="x" title="返回设置  Esc"></button></div>
+  <div class="reader" tabindex="0"><article></article></div>
+</dialog>
 <div id="toast" role="status" hidden></div>
 <script src="app.js"></script>
 </body></html>
