@@ -33,15 +33,16 @@ function mathBlock(state,start,end,silent) {
 
 function renderMath(tokens,i,options,env,renderer) {
   const t=tokens[i],display=t.block||t.meta?.display,tag=t.block?'div':'span'
+  const attrs=renderer.renderAttrs(t)
   const source=t.content.trim()
   if(!source)return ''
   try {
     const html=katex.renderToString(source,{displayMode:!!display,trust:false,throwOnError:true,
       strict:'ignore',maxSize:40,maxExpand:1000})
-    return '<'+tag+' class="'+(display?'math-display':'math-inline')+'">'+html+'</'+tag+'>'
+    return '<'+tag+attrs+' class="'+(display?'math-display':'math-inline')+'">'+html+'</'+tag+'>'
   } catch {
     const sep=t.block?'\n':''
-    return '<'+tag+' class="math-source">'+escapeText(t.markup+sep+t.content+sep+t.markup)+'</'+tag+'>'
+    return '<'+tag+attrs+' class="math-source">'+escapeText(t.markup+sep+t.content+sep+t.markup)+'</'+tag+'>'
   }
 }
 function escapeText(s) {
@@ -150,6 +151,7 @@ function calloutBlocks(state) {
     open.attrSet('data-callout',info.type)
     if(info.fold==='+')open.attrSet('open','')
     const top=make('callout_title_open',head,1)
+    top.map=[first.map[0],first.map[0]+1]
     top.attrSet('class','callout-title')
     const glyph=make('callout_icon','span',0)
     glyph.meta=info.icon
@@ -158,6 +160,7 @@ function calloutBlocks(state) {
     name.children=[]
     out.push(open,top,glyph,make('callout_text_open','span',1),name,make('callout_text_close','span',-1),make('callout_title_close',head,-1))
     if(body) {
+      src[p].map=[src[p].map[0]+1,src[p].map[1]]
       inline.content=body
       out.push(src[p],inline,src[p+2])
     }
@@ -170,7 +173,21 @@ function calloutBlocks(state) {
 
 export function readerSyntax(md) {
   md.core.ruler.before('block','note_comments',state=>{
-    if(state.src.includes('%%'))state.src=projectSource(state.src,sourceRegions(state.src),true).text
+    if(!state.src.includes('%%'))return
+    const source=state.src
+    const {text,position}=projectSource(source,sourceRegions(source),true)
+    state.src=text
+    if(state.env.doc&&text.length!==source.length) {
+      // markdown-it numbers lines after comment removal. Keep the original CodeMirror lines.
+      const lines=[]
+      for(let i=0;i<=text.length;) {
+        lines.push(state.env.doc.lineAt(position(i)).number)
+        const next=text.indexOf('\n',i)
+        if(next<0)break
+        i=next+1
+      }
+      state.env.lines=lines
+    }
   })
   md.block.ruler.before('fence','math_block',mathBlock,{alt:['paragraph','reference','blockquote','list']})
   md.inline.ruler.before('link','note_syntax',inlineNotation)

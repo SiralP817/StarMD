@@ -1,11 +1,29 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {structure,matches,step,transform,by,base,parent,formats} from '../ui/model.js'
-import {EditorState} from '@codemirror/state'
+import {EditorState,Text} from '@codemirror/state'
+import {relative,validAnchor,lastBefore} from '../ui/location.js'
 import {chinesePairs,pairInput,moveText} from '../ui/editing.js'
 import {render} from '../ui/editor.js'
 const s='# 星页\n\n正文 星页 **星页** 和 _星页_ 、***星页***\n\n'+Array.from({length:5},(_,i)=>'#'.repeat(i+2)+' 星页').join('\n')+'\n\n```js\n# 星页 **星页**\n```\n\n星页\n---\n'
 const ast=structure(s)
+test('阅读视图按原文行号定位标题、段落、列表、提示框、表格、代码与数学块',()=>{
+ const src='%%\n隐藏\n%%\n# 标题\n\n二个\n换行\n\n- 第一行\n- 第二行\n\n> [!note] 提示\n> 正文\n\n|甲|乙|\n|--|--|\n|a|b|\n\n~~~\n书\n~~~\n\n$\nx\n$'
+ const html=render(src,'test',Text.of(src.split('\n')))
+ assert.deepEqual([...html.matchAll(/data-line="(\d+(?::\d+)?)"/g)].map(m=>m[1]),['4','6:7','9','10','12','13','15','17','19:21','23:25'])
+ assert.ok(!html.includes('隐藏'))
+})
+test('屏幕上沿既可处在段落间距，也可处在长段落中间',()=>{
+ assert.deepEqual(relative(4,4,30,42),{first:4,last:4,part:0,gap:30})
+ assert.deepEqual(relative(12,14,-164,400),{first:12,last:14,part:.41,gap:0})
+ const entries=[12,55,78,104]
+ assert.deepEqual([1,12,40,55,87,201].map(v=>lastBefore(entries,v,n=>n)),[-1,0,0,1,2,3])
+})
+test('旧记录、越界行号与无效比例回退到原有滚动位置',()=>{
+ const a=relative(12,14,-164,400)
+ assert.ok(validAnchor(a,14))
+ for(const bad of [null,undefined,{...a,last:101},{...a,first:0},{...a,first:15},{...a,part:-1},{...a,part:NaN},{...a,gap:Infinity}])assert.equal(validAnchor(bad,100),false)
+})
 test('标题 1 到 6 和 Setext，排除围栏代码',()=>{
  assert.deepEqual(ast.headings.map(x=>x.level),[1,2,3,4,5,6,2])
  assert.equal(matches(s,'星页','heading',ast).length,7)

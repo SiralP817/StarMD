@@ -14,7 +14,7 @@ try {
       '/r:System.Web.Extensions.dll',"/r:$fx\Microsoft.VisualBasic.dll",'/r:vendor\Microsoft.Web.WebView2.Core.dll','/r:vendor\Microsoft.Web.WebView2.WinForms.dll',
       '/resource:ui\index.html,index.html','/resource:build\app.css,app.css','/resource:build\app.js,app.js','/resource:build\icon.png,icon.png','/resource:build\ThirdPartyNotices.txt,ThirdPartyNotices.txt')
     foreach($name in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')) {$options+="/resource:vendor\$name,$name"}
-    if ($TestBuild) { $options+='/define:TESTING','/out:build\StarMD.Probe.exe','tests\Probe.cs' }
+    if ($TestBuild) { $options+='/define:TESTING','/out:build\StarMD.Probe.exe','tests\Probe.cs','tests\Benchmark.cs','/resource:tests\benchmark.js,benchmark.js','/resource:tests\position.js,position.js' }
     else { $options+='/out:build\StarMD.exe' }
     & $csc @options 'native\*.cs'
     if ($LASTEXITCODE) {throw 'Desktop build failed'}

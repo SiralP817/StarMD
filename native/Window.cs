@@ -16,6 +16,7 @@ namespace StarMD {
         public bool ready,closing,canClose;
         string[] startup;
         public string pending;
+        int pendingZoom;
         string lastDir="";
         SyncFolders.Result syncOptions;
         System.Threading.CancellationTokenSource syncSearch;
@@ -90,6 +91,8 @@ namespace StarMD {
                 s.IsSwipeNavigationEnabled=false;s.IsGeneralAutofillEnabled=false;s.IsPasswordAutosaveEnabled=false;
                 s.IsZoomControlEnabled=false;s.IsPinchZoomEnabled=false;
                 c.Profile.PreferredColorScheme=CoreWebView2PreferredColorScheme.Dark;
+                // Keep autosave running while minimized, but let WebView2 shed caches.
+                Resize+=(o,a)=>SetMemoryTarget(WindowState==FormWindowState.Minimized);
                 c.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
                 c.WebResourceRequested+=(o,a)=>Resource(env,a);
                 c.NavigationStarting+=(o,a)=>{if(a.Uri!=Origin || ready) a.Cancel=true;};
@@ -106,6 +109,14 @@ namespace StarMD {
 #endif
                 canClose=true;Close();
             }
+        }
+        bool lowMemory;
+        void SetMemoryTarget(bool low) {
+            if(low==lowMemory||browser.IsDisposed||browser.CoreWebView2==null)return;
+            try {
+                browser.CoreWebView2.MemoryUsageTargetLevel=low?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;
+                lowMemory=low;
+            } catch(NotImplementedException) {} catch(COMException) {}
         }
         void Resource(CoreWebView2Environment env,CoreWebView2WebResourceRequestedEventArgs a) {
             var u=a.Request.Uri;
@@ -154,7 +165,7 @@ namespace StarMD {
                     ready=true;
                     string state=await Hub.IO(()=>Json.Encode(new {kind="state",data=Hub.V.State()})); Post(state);
                     Send("hello",new {registered=Association.Registered(),detached=pending!=null,fullscreen=fullScreen});
-                    if(pending!=null) { Send("adopt",new {uid=pending});pending=null; }
+                    if(pending!=null) { Send("adopt",new {uid=pending,zoom=pendingZoom});pending=null; }
                     ReceiveArgs(startup);startup=new string[0]; Hub.Start();
 #if TESTING
                     Probe.Ready(this);
@@ -257,13 +268,13 @@ namespace StarMD {
                     if(!open.Contains(r.uid)) throw new InvalidOperationException("标签页已关闭。");
                     var target=Hub.Windows.FirstOrDefault(w=>w.wid==r.target && w!=this && w.ready && !w.closing);
                     if(target==null) {
-                        target=new Window(new string[0],true);target.pending=r.uid;
+                        target=new Window(new string[0],true);target.pending=r.uid;target.pendingZoom=r.zoom;
                         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
                         target.StartPosition=FormStartPosition.Manual;
                         target.Size=new Size(Math.Min(target.Width,area.Width),Math.Min(target.Height,area.Height));
                         target.Location=new Point(Math.Max(area.Left,Math.Min(area.Right-target.Width,Cursor.Position.X-target.Width/3)),Math.Max(area.Top,Math.Min(area.Bottom-target.Height,Cursor.Position.Y-30)));
                         target.Show();
-                    } else {target.Send("adopt",new {uid=r.uid});target.Bring();}
+                    } else {target.Send("adopt",new {uid=r.uid,zoom=r.zoom});target.Bring();}
                     open.Remove(r.uid);target.open.Add(r.uid);
                     return true;
                 }
@@ -302,7 +313,7 @@ namespace StarMD {
                     }
                     case "close": n.Release();return true;
                     case "save": {var saved=v.Save(n,r.hash,r.text);v.Flush();return saved;}
-                    case "position":v.Position(n,r.cursor,r.scroll,r.ratio,r.reading);return true;
+                    case "position":v.Position(n,r.cursor,r.scroll,r.ratio,r.reading,r.anchor);return true;
                     case "tag":v.Tag(n,r.value);break;
                     case "settings":
                         var p=r.settings;

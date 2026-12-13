@@ -116,7 +116,7 @@ class VaultTest {
         Check(v.db.notes.Count==1 && !Disk.IsMD(txt) && !Disk.IsMD("a.mdx"),"md-only");
         var n=v.db.notes.Single();var uid=n.uid;
         Check(File.ReadAllText(p)==s && Directory.GetFiles(vault).Length==2,"no frontmatter or sidecars");
-        v.Open(n,true);v.Position(n,8,96,0.35,true);v.Tag(n,"写作");
+        v.Open(n,true);v.Position(n,8,96,0.35,true,new SourceAnchor{first=2,last=2,part=.41,gap=0});v.Tag(n,"写作");
         v.Save(n,n.hash,"# 标题\n\n**粗体**\n\n修订");
         Check(File.ReadAllBytes(p).Take(3).SequenceEqual(new byte[]{239,187,191}) && File.ReadAllText(p)==s+"\r\n\r\n修订","UTF8 BOM and CRLF save");
         File.Move(p,moved);
@@ -125,6 +125,7 @@ class VaultTest {
         n.Release();v.Flush();
         v=new Vault(a,od);n=v.Find(uid);
         Check(n.count==1 && n.scroll==96 && n.cursor==8 && n.reading && n.category=="写作","restart history, reading position and category");
+        Check(n.anchor!=null && n.anchor.first==2 && n.anchor.part==.41,"source line and relative block position survive restart");
         var renamed=Path.Combine(root,"重命名.md");File.Move(moved,renamed);v.Scan();
         Check(n.path==renamed && !n.missing && n.uid==uid,"offline rename");
         var elsewhere=Path.Combine(root,"未索引文件夹");
@@ -139,9 +140,11 @@ class VaultTest {
         var v2=new Vault(b,od);var x2=new Exchange(v2);x2.Run(true);
         var r=v2.Find(uid);
         Check(r.path==renamed && r.total==1 && r.cursor==8 && r.category=="写作" && r.reading,"device B exact path & digest imports");
+        Check(r.anchor!=null && r.anchor.first==2 && r.anchor.part==.41,"matching device receives source position");
         v2.Open(r,true);v2.Position(r,4,21,.1,false);r.Release();x2.Run(true);
         x.Run(true);x.Run(true);
         Check(n.cursor==4 && !n.reading && n.total==2,"two-way metadata, no double counting");
+        Check(n.anchor==null,"a later legacy position clears the old source anchor");
         File.WriteAllText(renamed,"外部编辑");
         var c=new Vault(Path.Combine(root,"c"),od);new Exchange(c).Run(true);
         Check(c.db.notes.All(q=>q.path!=renamed),"same path different bytes skipped");

@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 namespace StarMD {
-    public static class Probe {
+    public static partial class Probe {
         public static string SyncRoot;
         static string md,second;
         static bool testStarted;
@@ -19,6 +19,11 @@ namespace StarMD {
             md=Path.Combine(notes,"城市手记.md");second=Path.Combine(notes,"暮色与灯光.md");
             if(args.Length==2 && args[1]=="--forward"){Program.Boot(new[]{second});return;}
             if(Directory.GetFileSystemEntries(notes).Length!=0)throw new IOException("请选择空测试目录。");
+            if(args.Length==2 && args[1]=="--benchmark") {
+                PrepareBenchmark(notes);
+                timeout=new System.Threading.Timer(_=>{Log("benchmark timeout");Environment.Exit(7);},null,135000,-1);
+                Program.Boot(new string[0]);timeout.Dispose();return;
+            }
             string text="# 城市手记\n\n漫步在傍晚的街巷，记录光线、声音和晚风。\n\n## 一条沿河的路\n\n街道的尽头是一座**浅灰色的桥**，太阳在桥下的水面上晃动。\n\n### 傍晚的渡口\n\n> 有些地方，只有在放慢脚步时才看得见。\n\n#### 河岸边的树\n\n##### 灯光的颜色\n\n###### 夜色\n\n";
             for(int i=0;i<24;i++)text+="第 "+(i+1)+" 段，*晚风*拂过河面。\n\n";
             File.WriteAllText(md,text,new UTF8Encoding(false));File.WriteAllText(second,"# 暮色与灯光\n\n东京没有雨。",new UTF8Encoding(false));
@@ -112,25 +117,25 @@ namespace StarMD {
             Log("zoom 100 "+await Js(w,"JSON.stringify(baseSizes)"));
             await Check(w,"Math.abs(baseSizes[7]-wide.parentElement.clientWidth)<1 && Math.abs(baseSizes[7]/baseSizes[8]-4)<.02","oversized image fits its column and retains the requested aspect ratio");
             await Input(w,"dispatchMouseEvent",new {type="mouseWheel",x=720,y=340,deltaX=0,deltaY=-120,modifiers=2});
-            await Check(w,"zoomButton('Reset').textContent==='110%' && probe.state.settings.zoom===110","Ctrl+wheel changes document zoom");
+            await Check(w,"zoomButton('Reset').textContent==='110%' && probe.state.settings.zoom===100","Ctrl+wheel changes only this tab");
             await Js(w,"zoomKey('=');zoomKey('+');for(let i=0;i<4;i++)zoomButton('In').click()");
             Log("zoom 150 "+await Js(w,"JSON.stringify(sizesNow())"));
-            await Check(w,"scaledBy(1.5) && zoomButton('In').disabled && probe.state.settings.zoom===150","150 percent scales body, heading, formula and images, but keeps UI size");
+            await Check(w,"scaledBy(1.5) && zoomButton('In').disabled && probe.active.zoom===150","150 percent scales body, heading, formula and images, but keeps UI size");
             await Check(w,"wide.parentElement.scrollWidth>wide.parentElement.clientWidth && probe.active.reader.scrollWidth===probe.active.reader.clientWidth","only the enlarged image scrolls horizontally");
             await Js(w,"zoomButton('Reset').click();for(let i=0;i<7;i++)zoomKey('-')");
             Log("zoom 50 "+await Js(w,"JSON.stringify(sizesNow())"));
-            await Check(w,"scaledBy(.5) && zoomButton('Out').disabled && probe.state.settings.zoom===50","50 percent scales text, formula and images proportionally");
+            await Check(w,"scaledBy(.5) && zoomButton('Out').disabled && probe.active.zoom===50","50 percent scales text, formula and images proportionally");
             await Js(w,"zoomKey('0')");
             await Check(w,"scaledBy(1) && zoomButton('Reset').textContent==='100%' && probe.state.settings.zoom===100 && probe.active.text===notationSample","Ctrl+0 restores size without editing Markdown");
             await Js(w,"probe.prefs()");
             await Check(w,"document.querySelector('#modal').open && document.querySelector('#zoom').value==='100'","settings show the current scale");
-            await Js(w,"document.querySelector('#zoom').value=117;document.querySelector('#modal form').requestSubmit()");
-            await Check(w,"!document.querySelector('#modal').open && scaledBy(1.17) && probe.state.settings.zoom===117","precise percentage entered in settings applies to all content");
-            await Js(w,"zoomKey('0')");
+            await Js(w,"document.querySelector('#zoom').value=85;document.querySelector('#modal form').requestSubmit()");
+            await Check(w,"!document.querySelector('#modal').open && scaledBy(1) && probe.state.settings.zoom===85","changing default to 85 percent leaves current tab unchanged");
             await Js(w,"probe.mode(false);zoomButton('Out').click()");
-            await Check(w,"parseFloat(getComputedStyle(probe.active.view.dom).fontSize)===15.3 && probe.state.settings.zoom===90","editor and reader share the same scale");
+            await Check(w,"parseFloat(getComputedStyle(probe.active.view.dom).fontSize)===15.3 && probe.active.zoom===90","editor and reader share the same scale");
             await Js(w,"zoomButton('Reset').click();probe.mode(true)");
-            await Check(w,"scaledBy(1) && probe.state.settings.zoom===100 && probe.active.text===notationSample","click percentage resets editor and reader zoom");
+            await Check(w,"scaledBy(.85) && probe.state.settings.zoom===85 && probe.active.text===notationSample","click percentage resets this tab to the chosen default");
+            await Js(w,"zoomKey('+')");
         }
         static async Task CheckNotation(Window w) {
             string sample="# 光线与构图\n\n拍摄前先确定== 画面的重心 ==，再选择取景范围。%%仅编辑时可见%%\n\n"+
@@ -159,8 +164,13 @@ namespace StarMD {
             await Check(w,"probe.active.hits.length===1 && article.querySelector('mark').getClientRects().length && !probe.active.folds.body.size","highlight inside a folded heading remains searchable");
             await Js(w,"probe.active.search('','text');article.querySelector('a[data-wiki]').click()");
             await Check(w,"probe.pages.length===2 && probe.active.text.includes('东京')","wiki alias opens the local Markdown file");
+            await Check(w,"probe.active.zoom===85 && probe.pages[0].zoom===95 && !probe.pages[0].article.childElementCount","new tab starts at default, inactive tab releases its DOM and keeps its own zoom");
             await Js(w,"probe.closePage(probe.active)");
             await Check(w,"probe.pages.length===1 && probe.active.reading && probe.active.text===notationSample","returning to the source preserves original syntax");
+            await Check(w,"scaledBy(.95) && zoomButton('Reset').textContent==='95%' && article.querySelector('details').open","returning to tab restores scale and expanded callout");
+            await Js(w,"zoomKey('0')");
+            await Check(w,"scaledBy(.85) && probe.active.zoom===85","Ctrl+0 applies user default");
+            await Js(w,"probe.configure({zoom:100});zoomKey('0')");
             await Js(w,"probe.mode(false);newSource(savedSource)");
             await Task.Delay(280);
             await Check(w,"probe.active.text===savedSource && !window._failure && !document.querySelector('.md-NoteHighlight')","source and style reset");
@@ -239,6 +249,7 @@ namespace StarMD {
                 Log("screen "+Screen.PrimaryScreen.WorkingArea+" viewport "+await Js(w,"[innerWidth,innerHeight,devicePixelRatio]"));
                 await Js(w,"window.onerror=(m,s,l,c,e)=>{window._failure=m+' | '+e?.stack};window.onunhandledrejection=e=>{window._failure=String(e.reason)+' | '+e.reason?.stack}");
                 await Check(w,"!!window.probe && !!probe.state","UI bootstrap");
+                if(samples!=null){await Benchmark(w);return;}
                 var area=Screen.FromControl(w).WorkingArea;
                 var client=w.RectangleToScreen(w.ClientRectangle);
                 if(w.fullScreen || w.FormBorderStyle!=FormBorderStyle.Sizable || w.WindowState!=FormWindowState.Maximized)
@@ -262,6 +273,11 @@ namespace StarMD {
                 await Check(w,"("+sizes+")('.hn.h').every((v,i,a)=>v>17&&(!i||a[i-1]>v))","six editor levels");
                 await CheckFolds(w);
                 await CheckNotation(w);
+                await Js(w,Encoding.UTF8.GetString(Program.Bytes("position.js")));
+                await Check(w,"window.positionDone || window.positionError","viewport regression complete",180);
+                Log("positions "+await Js(w,"window.positionChecks"));
+                if(await Js(w,"window.positionError || false")!="false")throw new Exception(await Js(w,"window.positionError"));
+                await Check(w,"probe.active.text===savedSource&&!probe.active.reading","viewport regression restored the editing fixture");
                 await CheckEditing(w);
                 await Js(w,"probe.mode(true)");
                 await Check(w,"document.querySelector('.reader h6')","Markdown rendered");
@@ -337,7 +353,15 @@ namespace StarMD {
                 await Check(w,"probe.pages.length===1","close single tab");
                 w.ReceiveArgs(new[]{md});
                 await Check(w,"probe.pages.length===2 && probe.active.reading && Math.abs(probe.active.reader.scrollTop-450)<3","reopen and restore reading position");
+                await Js(w,"window.keptLine=probe.active.snapshot().anchor.first;probe.configure({zoom:85})");
+                await Check(w,"probe.state.settings.zoom===85 && probe.active.zoom===100","default change does not resize open tabs");
+                await Js(w,"probe.closePage(probe.active)");
+                await Check(w,"probe.pages.length===1","closed for different zoom");
+                w.ReceiveArgs(new[]{md});
+                await Check(w,"probe.pages.length===2 && probe.active.zoom===85 && probe.active.reading && probe.active.snapshot().anchor?.first===keptLine && Math.abs(probe.active.reader.scrollTop-450)>8","reopen at a different scale uses source position instead of pixel offset");
+                await Js(w,"probe.configure({zoom:100})");
                 await Js(w,"probe.selectPage(probe.pages[0]);probe.mode(false)");
+                await Js(w,"zoomKey('-');window.detachedZoom=probe.active.zoom");
                 await Js(w,"probe.transfer(probe.pages[0])");
                 for(int i=0;i<100&&Hub.Windows.Count<2;i++)await Task.Delay(100);
                 var other=Hub.Windows.Last();
@@ -346,8 +370,10 @@ namespace StarMD {
                 await Check(other,"probe.active && probe.active.text.startsWith('序言')","separate WebView2 window");
                 if(other.fullScreen || other.Bounds.Width>=Screen.FromControl(other).Bounds.Width)throw new Exception("standalone should not fill screen");
                 Log("PASS detached window is resizable "+other.Bounds);
+                await Check(other,"probe.active.zoom===90 && probe.state.settings.zoom===100","detach preserves tab zoom independently of the saved default");
                 await Js(other,"probe.transfer(probe.active,"+Json.Encode(w.wid)+")");
                 await Check(w,"probe.pages.length===2","reattach tab");
+                await Check(w,"probe.active.zoom===detachedZoom","reattach retains temporary tab zoom");
                 await Js(w,"probe.active.view.dispatch({changes:{from:0,insert:'退出保存\\n'}})");
                 w.Close();
                 return;

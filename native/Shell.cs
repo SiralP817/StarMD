@@ -20,7 +20,7 @@ namespace StarMD {
         public static string data;
         public static byte[] Bytes(string name) {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
-            using(var m=new MemoryStream()) {s.CopyTo(m); return m.ToArray();}
+            using(var reader=new BinaryReader(s))return reader.ReadBytes(checked((int)s.Length));
         }
         static Assembly Resolve(object sender,ResolveEventArgs e) {
             var name=new AssemblyName(e.Name).Name;
@@ -181,7 +181,8 @@ namespace StarMD {
         }
     }
     public class Request {
-        public int id, cursor;
+        public int id, cursor, zoom;
+        public SourceAnchor anchor;
         public string cmd,uid,path,text,hash,key,value,target;
         public double scroll,ratio;
         public bool reading,enable;

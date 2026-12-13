@@ -1,5 +1,6 @@
 import {icon,icons} from './icons.js'
 import {Page,render} from './editor.js'
+import {lastBefore} from './location.js'
 import guideText from '../docs/guide.md'
 import {base,parent,esc,by,formats} from './model.js'
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
@@ -40,36 +41,29 @@ const sortTime=last=>{
 }
 // Resize text at layout time so CodeMirror can measure carets and selection normally.
 // KaTeX uses em units. Images with intrinsic or explicit pixel sizes need their own scale.
-let zoomDraft=null,zoomTimer
 function displayZoom() {
-  const percent=zoomDraft??settings.zoom,scale=percent/100
-  const panes=$('#panes'),size=settings.size*scale+'px'
-  if(panes.style.getPropertyValue('--zoom')===String(scale)&&panes.style.getPropertyValue('--size')===size)return
-  const reader=active?.reading&&!active.restore?active.reader:null
-  const ratio=reader&&active.position().ratio
-  panes.style.setProperty('--zoom',scale)
-  panes.style.setProperty('--base-size',settings.size+'px')
-  panes.style.setProperty('--size',size)
+  if(!active)return
+  const percent=active.zoom,scale=percent/100,style=active.el.style
+  const size=settings.size*scale+'px'
+  if(style.getPropertyValue('--size')!==size||style.getPropertyValue('--zoom')!==String(scale)) {
+    const anchor=active.el.hidden?null:active.location.capture()
+    style.setProperty('--zoom',scale)
+    style.setProperty('--base-size',settings.size+'px')
+    style.setProperty('--size',size)
+    if(!active.el.hidden) {
+      active.view.requestMeasure()
+      active.location.place(anchor)
+    }
+  }
   $('[data-do=zoomReset]').textContent=percent+'%'
+  $('[data-do=zoomReset]').title='恢复默认缩放 '+settings.zoom+'%  Ctrl+0'
   $('[data-do=zoomOut]').disabled=percent<=50
   $('[data-do=zoomIn]').disabled=percent>=150
-  for(const page of pages)page.view.requestMeasure()
-  if(reader)reader.scrollTop=ratio*Math.max(0,reader.scrollHeight-reader.clientHeight)
-}
-async function commitZoom() {
-  clearTimeout(zoomTimer)
-  if(zoomDraft===null)return
-  const zoom=zoomDraft
-  zoomDraft=null
-  if(settings.zoom!==zoom)await configure({zoom})
 }
 function zoomBy(step) {
-  const next=step?Math.max(50,Math.min(150,(zoomDraft??settings.zoom)+step)):100
-  if(next===(zoomDraft??settings.zoom))return
-  zoomDraft=next
+  if(!active)return
+  active.zoom=step?Math.max(50,Math.min(150,active.zoom+step)):settings.zoom
   displayZoom()
-  clearTimeout(zoomTimer)
-  zoomTimer=setTimeout(()=>safely(commitZoom),180)
 }
 function applySettings(p) {
   const prev=settings;settings={...p}
@@ -126,7 +120,7 @@ function selectPage(p,focus=true) {
   $('#doc').hidden=!p;$('#home').hidden=!!p
   if(p) {
     if(side==='history')side='outline'
-    lastActive=p;p.show(true);renderDoc()
+    lastActive=p;displayZoom();renderDoc();p.show(true)
     if(p.searchText) {
       $('#finder').hidden=false;$('#q').value=p.searchText;$('#scope').value=p.scope;p.paint(false)
     }
@@ -243,12 +237,15 @@ function markHeading() {
   if(side!=='outline'||!active||!active.tree)return
   const p=active
   let idx=-1
+  const {headings}=p.structure
   if(p.reading) {
-    const y=p.reader.getBoundingClientRect().top+85
-    for(const el of p.article.querySelectorAll('[data-idx]'))if(el.getClientRects().length&&el.getBoundingClientRect().top<=y)idx=+el.dataset.idx
+    const first=p.location.lineAtViewport(85)
+    if(first)idx=lastBefore(headings,p.view.state.doc.line(first).to,h=>h.start)
   } else {
-    const anchor=p.sel.head
-    idx=p.structure.headings.findLastIndex(h=>h.start<=anchor)
+    const v=p.view,top=v.scrollDOM.getBoundingClientRect().top-v.documentTop
+    const caret=v.lineBlockAt(p.sel.head)
+    const anchor=caret.bottom>=top&&caret.top<=top+v.scrollDOM.clientHeight?p.sel.head:v.lineBlockAtHeight(top+45).from
+    idx=lastBefore(headings,anchor,h=>h.start)
   }
   let next
   while(idx>=0&&!(next=$(`[data-head="${idx}"]`)?.closest('.out')))idx=p.structure.headings[idx]?.parent??-1
@@ -259,7 +256,7 @@ function markHeading() {
 function remember(p) {
   if(!pages.includes(p))return
   clearTimeout(p.posTimer)
-  send('position',p.position())
+  send('position',p.snapshot())
 }
 const events={
   get syncFolds(){return !!settings.syncFolds},
@@ -321,7 +318,7 @@ async function open(arg,cmd='open') {
   }
   const known=findPage(result.note.uid)
   if(known){selectPage(known);return known}
-  const p=new Page(result,events)
+  const p=new Page(result,events,cmd==='adopt'&&arg.zoom>=50&&arg.zoom<=150?arg.zoom:settings.zoom)
   pages.push(p);selectPage(p);return p
 }
 async function openNote(n) {
@@ -367,11 +364,11 @@ async function closePage(p,transfer=false,discard=false) {
 }
 async function reload(p,ask=true) {
   if(ask&&p.dirty&&!await confirmBox('重新读取文件','未保存的编辑将被放弃，使用磁盘上的内容。','重新读取'))return
-  const version=p.version,position=p.position()
+  const version=p.version,position=p.snapshot()
   const data=await rpc('reload',{uid:p.uid})
   if(!data||!pages.includes(p)||p.version!==version)return
   Object.assign(data.note,position)
-  const replacement=new Page(data,events)
+  const replacement=new Page(data,events,p.zoom)
   pages[pages.indexOf(p)]=replacement
   if(active===p){active=null;selectPage(replacement)}
   if(lastActive===p)lastActive=replacement
@@ -401,7 +398,7 @@ async function transfer(p,target='') {
   try {
     if(!await flush(p)){selectPage(p);return}
     p.el.inert=true
-    await rpc('transfer',{uid:p.uid,target})
+    await rpc('transfer',{uid:p.uid,target,zoom:p.zoom})
     await closePage(p,true)
   } finally {p.el.inert=false;p.transferring=false}
 }
@@ -410,7 +407,6 @@ async function quit() {
   closing=true
   try {
     document.body.inert=true
-    await commitZoom()
     for(const p of [...pages])if(!await flush(p)) {
       selectPage(p);toast('有内容未保存，请先处理上方提示。');send('exitCancel');return
     }
@@ -420,9 +416,12 @@ async function quit() {
 }
 function mode(reading) {
   if(!active||active.reading===reading)return
-  active.setMode(reading)
-  renderDoc();remember(active)
+  const anchor=active.setMode(reading)
+  renderDoc()
   if(!$('#finder').hidden)runSearch(false,true)
+  active.location.place(anchor)
+  active.focus()
+  events.moved(active)
 }
 function runSearch(scroll=true,keep=false) {
   if(active)active.search($('#q').value,$('#scope').value,scroll,keep)
@@ -513,7 +512,6 @@ function showGuide() {
 }
 $('#guide button').onclick=()=>$('#guide').close()
 async function prefs() {
-  await commitZoom()
   const fonts=await rpc('fonts'),p={...settings}
   const colorFields=[['background','背景'],['foreground','文字'],['gray','灰色'],['accent','主高亮'],['blue','链接']]
   const html=`<div class="syncTitle"><h3>阅读记录同步</h3>
@@ -526,7 +524,7 @@ async function prefs() {
    <h3>编辑与阅读</h3>
    <label class="setting">全局字体<select id="font">${[...new Set([p.font,...fonts])].map(f=>`<option ${p.font===f?'selected':''}>${esc(f)}</option>`).join('')}</select></label>
    <label class="setting">正文字号（px）<input type="number" min="12" max="36" id="size" value="${p.size}" required></label>
-   <label class="setting">文档缩放（50%–150%）<input type="number" min="50" max="150" id="zoom" value="${p.zoom}" required></label>
+   <label class="setting foldSetting"><span>默认缩放（50%–150%）<small>打开文档时使用。右下角只调整当前标签。</small></span><input type="number" min="50" max="150" id="zoom" value="${p.zoom}" required></label>
    <label class="setting">自动保存间隔（1000–5000 ms）<input type="number" min="1000" max="5000" id="interval" value="${p.interval}" required></label>
    <label class="setting foldSetting"><span>同步目录与正文的标题折叠<small>开启时以正文为准，之后两边一起展开或折叠。</small></span><input type="checkbox" id="syncFolds" ${p.syncFolds?'checked':''}></label>
    <h3>界面颜色</h3><div class="colors">${colorFields.map(([k,label])=>`<label class="setting"><input type="color" id="color-${k}" value="${p[k]}">${label}</label>`).join('')}<button class="borderBtn" type="button" id="resetColor">恢复默认</button></div>

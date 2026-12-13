@@ -59,7 +59,7 @@ namespace StarMD {
                     }
                     if(r.positioned>n.positioned && n.handle==null) {
                         n.positioned=r.positioned; n.cursor=Math.Max(0,r.cursor); n.scroll=Math.Max(0,r.scroll);
-                        n.ratio=Math.Max(0,Math.Min(1,r.ratio)); n.reading=r.reading; updated=true;
+                        n.ratio=Math.Max(0,Math.Min(1,r.ratio)); n.reading=r.reading; n.anchor=r.anchor; updated=true;
                     }
                     if(updated) {v.Touch(false);v.redraw=true;}
                 } catch(IOException) {} catch(UnauthorizedAccessException) {}
@@ -89,7 +89,7 @@ namespace StarMD {
                     var m=new Manifest {device=v.db.device};
                     foreach(var n in v.db.notes.Where(x=>!x.missing && x.hash!="" && LocalMd(x.path))) {
                         m.files.Add(new Shared {uid=n.uid,path=n.path,hash=n.hash,born=n.born,count=n.count,
-                            category=n.category,tagged=n.tagged,last=n.last,positioned=n.positioned,cursor=n.cursor,reading=n.reading,ratio=n.ratio,scroll=n.scroll});
+                            category=n.category,tagged=n.tagged,last=n.last,positioned=n.positioned,cursor=n.cursor,reading=n.reading,ratio=n.ratio,scroll=n.scroll,anchor=n.anchor});
                     }
                     string output=Json.Encode(m);
                     if(output!=lastOutput || !File.Exists(mine)) {

@@ -142,18 +142,27 @@ export class HeadingFolds {
       const slot=new SectionButton(this,i,this.body.has(h.end)).toDOM()
       el.prepend(slot)
       this.readerButtons.set(h.end,slot.firstChild)
-      for(let block=el.nextElementSibling;block;block=block.nextElementSibling) {
-        if(block.hasAttribute('data-idx')&&+block.tagName[1]<=h.level)break
-        if(!this.blocks.has(block))this.blocks.set(block,[])
-        this.blocks.get(block).push(h.end)
-      }
     }
     this.paintReader()
   }
   unmountReader(){this.blocks=this.readerButtons=null}
   paintReader() {
     if(!this.blocks)return
-    for(const [el,ends] of this.blocks)el.hidden=ends.some(end=>this.body.has(end))
-    for(const [end,button] of this.readerButtons)setButton(button,this.body.has(end))
+    this.page.location.visible=null
+    for(const el of this.blocks.keys())el.hidden=false
+    this.blocks.clear()
+    // Only folded sections need a reverse lookup for search and navigation.
+    for(const [end,button] of this.readerButtons) {
+      const closed=this.body.has(end)
+      if(button.getAttribute('aria-expanded')===String(closed))setButton(button,closed)
+      if(!closed)continue
+      const heading=button.parentElement.parentElement,level=+heading.tagName[1]
+      for(let el=heading.nextElementSibling;el;el=el.nextElementSibling) {
+        if(el.hasAttribute('data-idx')&&+el.tagName[1]<=level)break
+        if(!this.blocks.has(el))this.blocks.set(el,[])
+        this.blocks.get(el).push(end)
+        el.hidden=true
+      }
+    }
   }
 }

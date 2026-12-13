@@ -30,6 +30,18 @@ Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
 
 界面测试还会检查提示块和标题折叠、注释、高亮、笔记跳转、图片加载、离线公式排版、文档缩放和内置说明。
 
+## 切换和内存测试
+
+先运行 `.\build.ps1 -TestBuild`。使用空测试目录，避免与普通窗口测试同时运行。
+
+```powershell
+$dir = New-Item -ItemType Directory -Path (Join-Path $PWD ('test-run\' + [guid]::NewGuid().ToString('N')))
+Start-Process -FilePath .\build\StarMD.Probe.exe -WindowStyle Hidden -WorkingDirectory $dir.FullName -ArgumentList ('"' + $dir.FullName + '" --benchmark') -Wait
+Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
+```
+
+测试生成六份含表格、提示框和公式的笔记，记录首次排版、12 轮读写切换和切换标签的耗时。计时到同步布局完成，另记两个动画帧的间隔。内存取当前 StarMD 和该测试环境的 WebView2 进程私有工作集之和，依赖支持 PROCESS_MEMORY_COUNTERS_EX2 的 Windows 版本。对比版本时使用同一套测试、窗口尺寸和显示缩放。
+
 ## 源码结构
 
 - `native/Vault.cs` 管理文件 ID、UID、编码、移动识别、写入校验与本机索引。
@@ -37,6 +49,7 @@ Get-Content -LiteralPath (Join-Path $dir.FullName 'probe.log')
 - `native/Shell.cs` 和 `native/Window.cs` 提供桌面窗口、系统打开方式、WebView2 通信和标签移动。
 - `ui/model.js` 处理 Markdown 结构、查找、格式和排序。`ui/editor.js` 实现 CodeMirror 6 编辑与 Markdown 阅读。`ui/editing.js` 处理中文符号配对和文字拖动。`ui/app.js` 管理界面和标签状态。
 - `ui/folding.js` 处理标题折叠、目录同步和跳转到折叠内容时的自动展开。
+- `ui/location.js` 将阅读视图中的块映射回原文行号，用块内比例恢复屏幕上沿附近的位置。
 - `ui/notation.js` 识别扩展语法和源码范围。`ui/reader-syntax.js` 在 markdown-it 中处理高亮、提示块、内链、图片、注释和 KaTeX 公式。
 - `Icon.cs` 生成多分辨率黑白图标。`tests` 包含原生、前端和集成测试。
 

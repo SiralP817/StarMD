@@ -215,6 +215,8 @@ footer{flex:none;height:31px;border-top:1px solid var(--line);padding:0 19px;gap
 .md-url,.reader a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
 .md-quote{color:var(--muted)}
 .reader{flex:1;font-size:var(--size);overflow:auto;user-select:text;min-width:0;scroll-padding-top:30px}
+.pane>.reader{position:absolute;inset:0}
+.pane>.reader.parked{transform:translateX(-110%)}
 .reader article>*:first-child{margin-top:0}
 .reader :is(h1,h2,h3,h4,h5,h6){margin:1.4em 0 .5em}
 .reader h1{padding-bottom:.42em;border-bottom:1px solid var(--line)}
@@ -227,6 +229,8 @@ footer{flex:none;height:31px;border-top:1px solid var(--line);padding:0 19px;gap
 .reader code{padding:.1em .3em}
 .reader pre code{padding:0;color:var(--text);background:none}
 .reader table{display:block;max-width:100%;border-collapse:collapse;overflow:auto}
+.reader .long>table{content-visibility:auto;contain-intrinsic-block-size:auto calc(var(--rows,4) * (2.72em + 1px))}
+.reader .long>.callout{content-visibility:auto;contain-intrinsic-block-size:auto 4em}
 .reader th,.reader td{padding:.42em .84em;border:1px solid var(--line)}
 .reader th{background:var(--faint)}
 .reader hr{border:none;border-top:1px solid var(--line);margin:1.8em 0}
@@ -290,7 +294,7 @@ dialog p{font-size:13px;color:var(--muted);line-height:1.8}
 .setting input[type=number],.setting select,.wide{padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--base);width:54%;height:34px}
 .foldSetting{cursor:pointer;margin-top:4px}
 .foldSetting small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.foldSetting input{width:17px;height:17px;margin:0 3px;cursor:pointer;accent-color:var(--gold)}
+.foldSetting input[type=checkbox]{width:17px;height:17px;margin:0 3px;cursor:pointer;accent-color:var(--gold)}
 .setting select{appearance:auto}
 .wide{width:100%;margin:10px 0}
 .setting input[type=number]{max-width:95px}

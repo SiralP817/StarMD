@@ -10,6 +10,7 @@ import {chinesePairs,moveSelection} from './editing.js'
 import {headingFolding,HeadingFolds} from './folding.js'
 import {readerSyntax} from './reader-syntax.js'
 import {icons} from './icons.js'
+import {Location,mapBlocks,validAnchor} from './location.js'
 
 const markHits=StateEffect.define()
 const markNotes=StateEffect.define()
@@ -77,11 +78,30 @@ md.renderer.rules.text=(tokens,i,o,e,r)=>{
   const body=inline(tokens,i,o,e,r)
   return i===0?body.replace(/^\[([ xX])\] /,(_,c)=>'<span class="check">'+(c===' '?'☐':'☑')+'</span>'):body
 }
-export function render(text,uid) {
-  const env={uid},tokens=md.parse(text,env)
+export function render(text,uid,doc) {
+  const env={uid,doc},tokens=md.parse(text,env)
+  if(doc)mapBlocks(tokens,env.lines)
   let n=0
   for(const token of tokens)if(token.type==='heading_open')token.attrSet('data-idx',String(n++))
   return md.renderer.render(tokens,md.options,env)
+}
+// Keep compact markup for recently visited tabs, never multiple large live reader trees.
+const previews=new Map()
+let chars=0
+const budget=2*1024*1024
+function forget(page) {
+  chars-=previews.get(page)?.length||0
+  previews.delete(page)
+}
+function markup(page) {
+  const html=previews.get(page)??render(page.text,page.uid,page.view.state.doc)
+  forget(page)
+  if(html.length<=budget) {
+    while(chars+html.length>budget)forget(previews.keys().next().value)
+    previews.set(page,html)
+    chars+=html.length
+  }
+  return html
 }
 function readerMatches(root,q,scope) {
   if(!q)return []
@@ -112,8 +132,9 @@ function readerMatches(root,q,scope) {
   return list
 }
 export class Page {
-  constructor(data,events) {
+  constructor(data,events,zoom) {
     this.events=events
+    this.zoom=zoom
     this.uid=data.note.uid
     this.note=data.note
     this.hash=data.hash
@@ -132,12 +153,18 @@ export class Page {
       placeholder('开始写作…'),EditorView.lineWrapping,finder,headingFolding,noteStyles,
       EditorView.contentAttributes.of({spellcheck:'false','aria-label':'Markdown 正文'}),
       EditorView.updateListener.of(u=>{
-        if(u.docChanged) {this.version++;this.tree=null;this.events.edited(this)}
+        if(u.docChanged) {
+          this.version++;this.tree=null
+          this.location.cancel()
+          forget(this);this.dropReader();this.disclosures=null
+          this.events.edited(this)
+        }
         this.folds?.update(u)
         if(u.docChanged||u.selectionSet)this.events.moved(this)
       })
     ]})
     this.view=new EditorView({state,parent:this.el.firstChild})
+    this.location=new Location(this)
     this.folds=new HeadingFolds(this)
     this.refreshStyles()
     for(const el of [this.reader,this.view.scrollDOM])el.addEventListener('scroll',()=>this.events.moved(this),{passive:true})
@@ -146,8 +173,10 @@ export class Page {
       e.preventDefault();this.events.link(this,a.getAttribute('href'),a.hasAttribute('data-wiki'))
     })
     this.el.addEventListener('contextmenu',e=>{e.preventDefault();this.events.context(this,e)})
-    this.setMode(this.reading,true)
-    this.restore={scroll:this.note.scroll,ratio:this.note.ratio}
+    this.reader.hidden=!this.reading
+    this.el.firstChild.hidden=this.reading
+    const anchor=this.note.anchor
+    this.restore={scroll:this.note.scroll,ratio:this.note.ratio,anchor:validAnchor(anchor,state.doc.lines)?anchor:null}
   }
   get text(){return this.view.state.doc.toString()}
   get structure(){return this.tree??=structure(this.text)}
@@ -165,48 +194,87 @@ export class Page {
     const scroll=this.restore?.scroll??el.scrollTop
     return {uid:this.uid,cursor:this.sel.head,reading:this.reading,scroll,ratio:this.restore?.ratio??(max>0?scroll/max:0)}
   }
+  snapshot() {
+    const anchor=this.restore?this.restore.anchor:this.location.capture()
+    return {...this.position(),anchor:anchor?.first?anchor:null}
+  }
   focus(){if(this.reading)this.reader.focus({preventScroll:true});else this.view.focus()}
   show(on) {
-    if(!on && !this.el.hidden)this.restore=this.position()
-    this.el.hidden=!on
-    if(on) {
-      this.view.requestMeasure()
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        if(this.el.hidden || !this.restore)return
-        const el=this.scroller
-        el.scrollTop=Math.min(this.restore.scroll,el.scrollHeight-el.clientHeight)
-        this.restore=null
-      }))
+    if(!on) {
+      if(!this.el.hidden) {
+        this.restore=this.snapshot()
+        this.location.cancel()
+        this.el.hidden=true
+        this.dropReader()
+      }
+      return
     }
-  }
-  setMode(reading,init=false) {
-    if(!init && reading===this.reading)return
-    const pos=init?null:this.position()
-    this.reading=reading
-    this.reader.hidden=!reading
-    this.el.firstChild.hidden=reading
-    if(reading) {
-      this.article.innerHTML=render(this.text,this.uid)
-      icons(this.article)
-      this.folds.mountReader()
-    } else {
-      this.folds.unmountReader()
-      this.view.requestMeasure()
-      this.article.textContent=''
-    }
-    if(!init) {
+    if(this.reading){this.mountReader();this.reader.hidden=false}
+    this.el.hidden=false
+    if(!this.reading)this.view.requestMeasure()
+    if(this.restore) {
+      const {anchor,scroll}=this.restore
       this.restore=null
-      requestAnimationFrame(()=>{
-        const el=this.scroller
-        el.scrollTop=pos.ratio*Math.max(0,el.scrollHeight-el.clientHeight)
-        this.events.moved(this)
-      })
-      this.focus()
+      if(anchor)this.location.place(anchor)
+      else if(scroll>0) {
+        this.scroller.scrollTop=scroll
+        this.location.place(this.location.capture())
+      }
     }
+    if(this.reading&&this.searchText&&!this.hits.length)this.search(this.searchText,this.scope,false,true)
+  }
+  mountReader() {
+    clearTimeout(this.cacheTimer)
+    if(this.mounted)return
+    this.article.innerHTML=markup(this)
+    this.article.classList.toggle('long',this.view.state.doc.lines>600||this.view.state.doc.length>48000)
+    icons(this.article)
+    this.location.index()
+    this.folds.mountReader()
+    if(this.disclosures) {
+      const details=this.article.querySelectorAll('details')
+      for(const [i,open] of this.disclosures)if(details[i])details[i].open=open
+    }
+    this.mounted=true
+  }
+  dropReader() {
+    clearTimeout(this.cacheTimer)
+    if(!this.mounted)return
+    this.disclosures=Array.from(this.article.querySelectorAll('details'),(d,i)=>[i,d.open])
+    if(this.reading)this.hits=[]
+    this.location.clear()
+    this.folds.unmountReader()
+    this.article.textContent=''
+    this.mounted=false
+    this.reader.hidden=true
+  }
+  setMode(reading) {
+    if(reading)this.mountReader()
+    const anchor=this.location.capture()
+    this.reading=reading
+    this.restore=null
+    this.el.firstChild.hidden=reading
+    this.reader.hidden=false
+    this.reader.classList.toggle('parked',!reading)
+    // Making the entire tree inert invalidates inherited styles on every formula and table.
+    // The parked preview sits outside the clipped pane. Exclude its controls from Tab as well.
+    this.reader.tabIndex=reading?0:-1
+    this.reader.setAttribute('aria-hidden',String(!reading))
+    for(const control of this.article.querySelectorAll('a,button,summary')) {
+      if(reading)control.removeAttribute('tabindex')
+      else control.tabIndex=-1
+    }
+    if(!reading) {
+      this.view.requestMeasure()
+      this.cacheTimer=setTimeout(()=>this.dropReader(),15000)
+    }
+    return anchor
   }
   jumpHeading(i) {
     const h=this.structure.headings[i]
     if(!h)return
+    this.location.cancel()
+    this.location.heading={index:i,line:this.view.state.doc.lineAt(h.start).number}
     this.folds.reveal(h.start)
     if(this.reading) {
       const target=this.article.querySelector('[data-idx="'+i+'"]')
@@ -218,6 +286,7 @@ export class Page {
   jumpFragment(fragment) {
     const anchor=Array.from(this.article.querySelectorAll('[data-md-anchor]')).find(el=>el.dataset.mdAnchor===fragment)
     if(anchor) {
+      this.location.cancel()
       this.folds.reveal(anchor)
       anchor.scrollIntoView({block:'start'})
       this.focus()
@@ -250,6 +319,7 @@ export class Page {
   next(d){this.at=step(this.at,d,this.hits.length);this.paint(true)}
   paint(scroll) {
     const current=this.hits[this.at]
+    if(scroll)this.location.cancel()
     if(scroll&&current)this.folds.reveal(this.reading?current.startContainer:current.from)
     CSS.highlights.clear()
     if(this.reading) {
@@ -271,5 +341,9 @@ export class Page {
     }
     document.querySelector('#matches').textContent=this.searchText?`${this.at+1} / ${this.hits.length}`:''
   }
-  dispose(){clearTimeout(this.posTimer);clearTimeout(this.editTimer);this.view.destroy();this.el.remove()}
+  dispose(){
+    clearTimeout(this.posTimer);clearTimeout(this.editTimer);clearTimeout(this.cacheTimer)
+    this.location.cancel();forget(this)
+    this.view.destroy();this.el.remove()
+  }
 }

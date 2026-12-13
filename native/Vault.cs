@@ -137,11 +137,17 @@ namespace StarMD {
         public string sort="recent";
         public bool side=true, syncFolds=false;
     }
+    // One-based source lines plus a position inside their rendered block. No note text.
+    public class SourceAnchor {
+        public int first,last;
+        public double part,gap;
+    }
     public class Shared {
         public string uid="", path="", hash="", category="";
         public long born, last, tagged, positioned;
         public int cursor, count;
         public double scroll, ratio;
+        public SourceAnchor anchor;
         public bool reading;
     }
     public class Note:Shared {
@@ -151,7 +157,7 @@ namespace StarMD {
         [ScriptIgnore] public SafeFileHandle handle;
         [ScriptIgnore] public string encoding="UTF-8",eol="LF";
         [ScriptIgnore] public int total {get{return count+others.Values.Sum();}}
-        public object View() {return new {uid,path,category,last,cursor,scroll,ratio,reading,missing,count=total};}
+        public object View() {return new {uid,path,category,last,cursor,scroll,ratio,reading,anchor,missing,count=total};}
         public void Hold() {
             Release();
             handle=Disk.Handle(path);
@@ -373,8 +379,9 @@ namespace StarMD {
             if(n!=null) {n.category=category;n.tagged=Now();}
             Touch();redraw=true;
         }
-        public void Position(Note n,int cursor,double scroll,double ratio,bool reading) {
+        public void Position(Note n,int cursor,double scroll,double ratio,bool reading,SourceAnchor anchor=null) {
             n.cursor=Math.Max(0,cursor); n.scroll=Math.Max(0,scroll); n.ratio=Math.Max(0,Math.Min(1,ratio));
+            n.anchor=anchor;
             n.reading=reading; n.positioned=Now(); Touch();
         }
     }
